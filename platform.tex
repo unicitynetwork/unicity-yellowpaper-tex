@@ -55,11 +55,11 @@ For the SMT-based aggregation, the partition maintains a sparse Merkle tree mapp
 
 The \emph{consistency proof}\index{consistency proof} is a data structure that allows BFT Core nodes to verify that aggregation layer shard nodes performed the SMT manipulations correctly during the round. The actual mechanism and content of consistency proofs will be defined separately for each partition type.
 
-\subsection{Standard Partition Types}
+\subsection{Standard Partition Types}\label{sec:standard-partition-types}
 
 \textbf{Unicity SMT} ($\mathsf{st} = 1$) -- Sparse Merkle Tree based unicity prover
 
-\textbf{EVM} ($\mathsf{st} = 8$) -- Enshrined EVM runtime
+\textbf{EVM} ($\mathsf{st} = 8$) -- Enshrined EVM runtime (Chapter~\ref{ch:evm})
 
 \subsection{Partition Description Record}
 
@@ -764,7 +764,7 @@ Certification requests are sent to the BFT Core by the aggregation layer nodes (
 
 Certification response is sent by the BFT Core to the nodes of an aggregation layer nodes as a response to a certification request message. This is an asynchronous message: response is not immediate, and there can be multiple subsequent responses.
 
-\section{Functional Description of the BFT Core}
+\section{Functional Description of the BFT Core}\label{sec:bft-functional}
 
 \index{BFT Core!functional description}
 During every round, the BFT Core receives certification requests from the shards of partitions

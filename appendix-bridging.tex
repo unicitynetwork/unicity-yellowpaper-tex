@@ -304,6 +304,84 @@ Value not returned before the superseded vault is abandoned is unrecoverable thr
 
 This rigidity is the direct consequence of $\mathsf{vk}$ being immutable, which is what makes the vault trustworthy in the first place.
 
+\section{Enshrined Settlement Chain}\label{app:bridging-enshrined}
+
+This section instantiates the bridge for a settlement chain that is an enshrined EVM partition of the same network (Sec.~\ref{sec:bridge-enshrined}). Every structure of the preceding sections is retained; what changes is the realization of $\Call{LockFinal}{}$, the source of $\mathcal{T}$ in the vault, and the admissible settlement paths.
+
+\subsection{Configuration}
+
+The chain identifier $\chi$ is that of the partition (Appendix~\ref{app:evm-config}). The asset address $a_\mathsf{A}$ is the wrapped UCT contract, or the zero address denoting native balance; either way custody is a native balance of the vault. The remaining fields of $\mathcal{C}$ and the derivation of $h_\mathsf{cfg}$ are unchanged.
+
+\subsection{State Proof}
+
+Let $\mathsf{VerifyStateProof}(h, a, \kappa, v, \pi_\mathsf{s}) \in \bool$ denote the execution environment's authenticated key-value proof: it holds iff, under the state root $h$, the storage of account $a$ maps key $\kappa$ to value $v$, as witnessed by $\pi_\mathsf{s}$. For the EVM this is the Merkle-Patricia account and storage proof. The primitive is fixed by the execution environment and treated as a black box here.
+
+The vault stores the lock digest of nonce $n$ (Sec.~\ref{app:bridging-lock-op}) in its storage at key $\kappa(n) = H(\mathsf{LOCK\_DOMAIN}, n)$, so that a lock is provable by one state proof against $UC.\mathcal{IR}.h$ and no block header, receipt trie or event log is involved.
+
+\subsection{Enshrined Backing Reason}
+
+The genesis mint reason of a token backed by an enshrined lock is a CBOR array under $\mathsf{ENSHRINED\_TAG}$:
+
+\begin{longtable}{clp{8.4cm}}
+\textbf{Index} & \textbf{Field} & \textbf{Description} \\
+\hline
+\endhead
+0 & $\mathsf{ver}$ & version, $=1$ \\
+1 & $\chi$ & chain identifier of the enshrined partition \\
+2 & $a_\mathsf{V}$ & vault address \\
+3 & $a_\mathsf{A}$ & asset address \\
+4 & $n$ & lock nonce \\
+5 & $\pi_\mathsf{s}$ & state proof of $\mathsf{lockDigest}[n]$ under $UC.\mathcal{IR}.h$ \\
+6 & $UC$ & Unicity Certificate of the partition certifying $\mathcal{IR}.h$ \\
+\end{longtable}
+
+Fields 0 to 4 are those of the external backing reason (Sec.~\ref{app:bridging-backing-reason}). Fields 5 and 6 carry the evidence that the external variant delegates to $\Call{LockFinal}{}$.
+
+\subsection{Verification}
+
+Algorithm~\ref{alg:bridge-backing-enshrined} replaces Algorithm~\ref{alg:bridge-backing} for $\mathsf{ENSHRINED\_TAG}$. It requires no external query and no finality wait: a certified round of the partition cannot be reorganised.
+
+\begin{algorithm}[!htbp]
+\caption{Enshrined Backing Mint-Reason Verification}\label{alg:bridge-backing-enshrined}
+\begin{algorithmic}[0]
+\Function{VerifyEnshrinedBackingReason}{$D_\mathsf{mint},\mathcal{T},\mathcal{C}$}
+  \State $(\mathsf{ver},\chi',a'_\mathsf{V},a'_\mathsf{A},n,\pi_\mathsf{s},UC) \gets \Call{DecodeEnshrinedReason}{D_\mathsf{mint}.\mathsf{reason}}$
+  \State ensure($\mathsf{ver} = 1$)
+  \State ensure($(\chi',a'_\mathsf{V},a'_\mathsf{A}) = (\mathcal{C}.\chi,\mathcal{C}.a_\mathsf{V},\mathcal{C}.a_\mathsf{A})$)
+  \State ensure($D_\mathsf{mint}.\mathsf{ty} = \mathcal{C}.\mathsf{ty}$ \textbf{and} $D_\mathsf{mint}.\alpha = \mathcal{T}.\alpha$)
+  \State ensure($\mathsf{VerifyUnicityCert}(UC, \mathcal{T}) = 1$ \textbf{and} $UC$ certifies the partition of $\chi'$) \Comment{Sec.~\ref{se:unicity-tree-certificate}}
+  \State $h \gets UC.\mathcal{IR}.h$
+  \State $\mathsf{id} \gets H(D_\mathsf{mint}.\mathsf{salt},D_\mathsf{mint}.\alpha)$;\quad $h_\mathsf{rcpt} \gets H(\mathsf{CBOR}(D_\mathsf{mint}.\predi'))$
+  \State $v_g \gets$ value of $D_\mathsf{mint}.\auxd'$ for $\mathcal{C}.\mathsf{aid}$ via $\Call{Assets}{D_\mathsf{mint}.\mathsf{ty},D_\mathsf{mint}.\auxd'}$
+  \State $\mathcal{K} \gets (a'_\mathsf{A},\mathcal{C}.\mathsf{ty},\mathcal{C}.\mathsf{aid},v_g,\mathsf{id},h_\mathsf{rcpt})$
+  \State $d \gets H(\mathsf{LOCK\_DOMAIN},\chi',a'_\mathsf{V},n,\mathcal{K})$
+  \State ensure($\mathsf{VerifyStateProof}(h,a'_\mathsf{V},\kappa(n),d,\pi_\mathsf{s}) = 1$) \Comment{lock exists with these fields}
+  \State \Return $1$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+The lock record $\mathcal{K}$ is reconstructed from the genesis and the configuration rather than read from the chain, so the state proof simultaneously establishes existence of the lock and equality of its identifier, recipient commitment and amount with the genesis. The security properties of Sec.~\ref{app:bridging-in-security} hold with ``final on $\chi$'' read as ``certified by the BFT Core''.
+
+\subsection{Settlement}
+
+The vault holds $\mathcal{T}$ through the seal feed (Sec.~\ref{sec:evm-seal-feed}) and accepts a certificate iff its epoch is among the $E_\mathsf{tb}$ most recent recorded trust base records; $\mathsf{trustBaseAllowed}$ of Algorithm~\ref{alg:bridge-settle} is this set. The anchor certificate $UC^*$ of the relation is verified by the built-in $\mathsf{VerifyUnicityCert}$ (Appendix~\ref{app:evm-builtins}), at native cost.
+
+Two settlement paths are admitted and MUST accept exactly the same inputs:
+\begin{description}
+  \item[Succinct] Algorithm~\ref{alg:bridge-settle}, unchanged.
+  \item[Direct] For $B = 1$, the vault evaluates $\mathfrak{R}$ (Algorithm~\ref{alg:bridge-relation}) itself, with $\Call{VerifyToken}{}$ run in anchored mode by the vault and inclusion checks by the built-in $\mathsf{VerifyInclusion}$. Evaluation is metered by a step budget fixed by governance (Appendix~\ref{app:gov-params}); a token whose verification exceeds the budget is rejected with a distinguishable error and MUST be settled by the succinct path. The submitter bears the cost of a rejected evaluation.
+\end{description}
+Batch atomicity (Sec.~\ref{app:bridging-settlement}) is a property of the succinct path only; direct settlements are independent transactions. Releases credit a withdrawable balance rather than transferring, so a recipient that rejects receipt affects no other release.
+
+\subsection{Properties}
+
+\begin{description}
+  \item[No external assumption.] Both directions are verified under $\mathcal{T}$ alone. The bridge introduces no assumption beyond the BFT Core's own, since the partition's validators are the BFT Core validators (Sec.~\ref{sec:evm-validators}).
+  \item[No finality wait.] The bridge-in wait of Sec.~\ref{sec:bridge-in} is absent, and the first recipient after the locker needs no oracle of its own.
+  \item[Custody preserves supply.] Locked value is native balance of the vault; $\sum$ (circulating tokens of type $\mathsf{ty}$ on the Execution Layer) $\le$ vault balance by the solvency argument of Sec.~\ref{app:bridging-security}, and both sides are readable in one query each.
+\end{description}
+
 \section{Shared Parameters}\label{app:bridging-params}
 
 The table below fixes the bridge's free parameters with initial defaults. The \textbf{Status} of each entry reads: \emph{Fixed} --- determined by this specification; \emph{Default} --- a RECOMMENDED value a deployment SHOULD adopt unless it has a specific reason otherwise; \emph{Rule} --- a mandatory derivation constraint; \emph{Chain} / \emph{Policy} --- deployment- or chain-specific, to be chosen and published before deployment of the source chain contracts. Every value, once chosen, MUST be frozen and published so that wallets, provers, and the vault agree.
@@ -322,8 +400,9 @@ $\mathsf{ver}$ & $1$ & Fixed & version of backing and return reasons \\
 $\mathsf{CFG\_DOMAIN}$    & \texttt{"UNICITY\_BR\_CFG"}  & Default & separator in $h_\mathsf{cfg}$ \\
 $\mathsf{LOCK\_DOMAIN}$   & \texttt{"UNICITY\_BR\_LOCK"} & Default & separator in lock digest $d$ \\
 $\mathsf{NUL\_DOMAIN}$    & \texttt{"UNICITY\_BR\_NUL"}  & Default & separator in nullifier $\eta$ \\
-% $\mathsf{BACKING\_TAG}$   & CBOR tag \texttt{390xx}        & Default & genesis backing reason \\
+$\mathsf{BACKING\_TAG}$   & CBOR tag \texttt{39047}        & Default & genesis backing reason, external chain \\
 $\mathsf{REASON\_TAG}$    & CBOR tag \texttt{39048}        & Default & return reason $\mathcal{R}$ \\
+$\mathsf{ENSHRINED\_}\allowbreak\mathsf{TAG}$ & CBOR tag \texttt{39049}        & Default & genesis backing reason, enshrined partition (Sec.~\ref{app:bridging-enshrined}) \\
 \hline
 \multicolumn{4}{l}{\textit{Encodings}}\\
 \hline

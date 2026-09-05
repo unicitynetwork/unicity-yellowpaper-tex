@@ -1,0 +1,214 @@
+\chapter{Enshrined EVM Partition and Governance Records}\label{app:evm}
+
+This appendix specifies the concrete parameters, encodings and algorithms of the enshrined EVM partition (Chapter~\ref{ch:evm}) and of the governance records it produces (Chapter~\ref{ch:governance}). Structures use deterministic CBOR (Appendix~\ref{app:encodings}) and MUST be consumed completely.
+
+\section{Partition Configuration}\label{app:evm-config}
+
+The partition description record of an enshrined EVM partition carries, in addition to the fields of Sec.~\ref{sec:standard-partition-types}, the parameters of Table~\ref{ta:evm-config}. Every value is fixed at partition creation and changes only by a partition update record (Table~\ref{ta:pcr}) taking effect at an epoch boundary.
+
+\begin{longtable}{p{2.4cm}p{6.0cm}p{1.4cm}p{3.6cm}}
+\caption{Enshrined EVM partition parameters.}\label{ta:evm-config}\\
+\textbf{Parameter} & \textbf{Value} & \textbf{Status} & \textbf{Notes} \\
+\hline
+\endfirsthead
+\textbf{Parameter} & \textbf{Value} & \textbf{Status} & \textbf{Notes} \\
+\hline
+\endhead
+$\mathsf{st}$ & $8$ & Fixed & standard type \\
+$\chi$ & EVM chain id of the execution environment, $H(\mathsf{DOM}_\chi, \alpha, \beta) \bmod 2^{64}$ & Rule & binds the chain to $(\alpha,\beta)$ \\
+$\mathsf{forks}$ & named, pinned activation schedule of the execution environment & Chain & no unscheduled activation \\
+$g_\mathsf{max}$ & block gas limit & Policy & bounded by the round period \\
+$f_\mathsf{base}^\mathsf{min}$ & base fee floor & Policy & non-zero \\
+$\mathsf{validity}$ & $\{\textsc{attested}, \textsc{witness}, \textsc{succinct}\}$ & Policy & Sec.~\ref{sec:evm-validity} \\
+$a_\mathsf{sys}$ & reserved system address of the seal transaction & Fixed & Sec.~\ref{app:evm-seal-tx} \\
+$a_\mathsf{bi}$ & addresses of the built-in functions & Fixed & Sec.~\ref{app:evm-builtins} \\
+$E_\mathsf{tb}$ & number of past epochs whose trust base records are retained in state & Policy & $\ge \Delta_\mathsf{ws}$ in epochs \\
+\end{longtable}
+
+\section{Certification Request}\label{app:evm-cr}
+
+The shard input record is encoded as the array $(n, e, h', h, t, h_b)$, with $h_b$ encoded as a 32-byte string or CBOR null. In the certification request $\mathsf{CR}$ (Sec.~\ref{certification-request}), $\ell_B$ is the number of transactions in the block including the seal transaction, $\ell_S$ is the length in bytes of the block's canonical encoding, and $\pi_{CP}$ is the validity witness $w$ or absent. All three are derived from the block alone; two validators reporting different values for the same block do not form a quorum.
+
+The Quiet Round rule of Sec.~\ref{sec:evm-rounds} is checked by the BFT Core as part of $\gamma_{CP}$. For $\mathsf{validity} = \textsc{attested}$, $\gamma_{CP}$ consists of that check alone. For $\textsc{witness}$, $w$ is the execution witness of the block and $\gamma_{CP}$ re-executes it statelessly. For $\textsc{succinct}$, $w$ is a proof for the relation ``execution of the block with hash $h_b$ transforms the state committed by $h'$ into the state committed by $h$'', with public inputs $(\chi, h', h, h_b)$, verified under a verification key fixed in the partition description.
+
+\section{Round Parameter Derivation}\label{app:evm-round-params}
+
+Table~\ref{ta:evm-round-params} fixes the derivation of every header field that is not a function of the transaction list. $n$ denotes $\mathsf{TE}_-.n_r$ and $r$ denotes $C^\mathsf{r}_-.r$.
+
+\begin{longtable}{p{2.8cm}p{5.6cm}p{5.0cm}}
+\caption{Header fields derived from the previous certificate.}\label{ta:evm-round-params}\\
+\textbf{Header field} & \textbf{Derivation} & \textbf{Notes} \\
+\hline
+\endfirsthead
+\textbf{Header field} & \textbf{Derivation} & \textbf{Notes} \\
+\hline
+\endhead
+timestamp & $\max(C^\mathsf{r}_-.t_r,\; t_{b-1}+1)$ & strictly increasing \\
+randomness & $H(\mathsf{DOM}_\rho, r, n)$ & \texttt{prevRandao} \\
+beacon root & $H(\mathsf{DOM}_\beta, r, n)$ & \texttt{parentBeaconBlockRoot} \\
+fee recipient & fee collector address (Sec.~\ref{app:evm-genesis}) & constant \\
+balance credits & empty list & \texttt{withdrawals} \\
+producer & $\mathsf{TE}_-.\nu_\ell$ & constant per round \\
+\end{longtable}
+
+Domain separators are ASCII strings:
+\begin{itemize}
+	\item $\mathsf{DOM}_\rho = \texttt{"UNICITY\_EVM\_RANDAO"}$
+	\item $\mathsf{DOM}_\beta = \texttt{"UNICITY\_EVM\_BEACON"}$
+	\item $\mathsf{DOM}_\chi = \texttt{"UNICITY\_EVM\_CHAIN"}$
+\end{itemize}
+The inputs are hashed as a CBOR array in the stated order. A validator MUST recompute every field of Table~\ref{ta:evm-round-params} from its own copy of $UC_-$ and reject a block whose header differs.
+
+\section{Seal Transaction}\label{app:evm-seal-tx}
+
+The seal transaction is the first transaction of every block. It has sender $a_\mathsf{sys}$, gas price $0$, value $0$, and calldata $\mathsf{CBOR}(UC_-, \mathsf{TE}_-)$. The execution environment MUST admit a transaction from $a_\mathsf{sys}$ only in the first position of a block, and MUST reject a block whose first transaction is not from $a_\mathsf{sys}$.
+
+The transaction is executed by the \emph{seal registry}\index{seal registry} contract, which verifies that the sender is $a_\mathsf{sys}$ and records the values of Table~\ref{ta:evm-seal-state}. It performs no signature verification of $UC_-$: the transaction's authenticity is established by the Seal Transaction rule of Sec.~\ref{sec:evm-seal-feed}, since every validator compares the calldata against the certificate it received.
+
+\begin{longtable}{p{3.8cm}p{5.4cm}p{4.2cm}}
+\caption{State recorded by the seal transaction.}\label{ta:evm-seal-state}\\
+\textbf{State} & \textbf{Update} & \textbf{Notes} \\
+\hline
+\endfirsthead
+\textbf{State} & \textbf{Update} & \textbf{Notes} \\
+\hline
+\endhead
+$n_r, e_r, t_r, r$ & latest values from $C^\mathsf{r}_-$ & the certified round clock is $n_r$ \\
+$h_-$ & $UC_-.\mathcal{IR}.h$ & certified state root of the previous round \\
+$P_{e}[\nu]$ & $P_{e}[\nu] + 1$ for every $\nu \in \mathsf{Signers}(C^\mathsf{r}_-)$, with $e = C^\mathsf{r}_-.e_r$ & participation accumulator \\
+$N_e$ & $N_e + 1$ & seals recorded in epoch $e$ \\
+$\mathcal{T}[e]$ & $T_e$ from calldata, when absent & retained for the last $E_\mathsf{tb}$ epochs \\
+\end{longtable}
+
+$\mathsf{Signers}(C^\mathsf{r})$ is the set of validators identified by the signer bit-field of the seal's aggregate signature (Sec.~\ref{sec:signature-aggregation}), ordered as in $T_{e}$. Participation of Sec.~\ref{sec:gov-rewards} is read from $P_e$ and $N_e$; a query for a completed epoch costs a number of operations linear in the validator count and independent of the number of rounds.
+
+Any account MAY submit an additional certificate of any partition to the seal registry. The registry verifies it by $\mathsf{VerifyUnicityCert}$ against $\mathcal{T}$ and records $(\beta, \sigma, n, h)$; such records serve contracts that need a certified root of another partition and carry no obligation of the block producer.
+
+\section{Built-in Functions}\label{app:evm-builtins}
+
+The functions of Sec.~\ref{sec:evm-builtins} are provided at the fixed addresses of Table~\ref{ta:evm-builtins}. Each MUST be deterministic in its arguments and partition state, MUST NOT read node-local configuration, wall-clock time or the network, and MUST read the trust base only from the seal registry. Gas is charged proportionally to the work performed, calibrated by measurement and fixed in the partition description.
+
+\begin{longtable}{p{2.0cm}p{4.6cm}p{6.8cm}}
+\caption{Built-in functions.}\label{ta:evm-builtins}\\
+\textbf{Address} & \textbf{Input} & \textbf{Output} \\
+\hline
+\endfirsthead
+\textbf{Address} & \textbf{Input} & \textbf{Output} \\
+\hline
+\endhead
+$a_{0x0100}$ & $\mathsf{CBOR}(UC)$ & $(\mathsf{ok}, \mathcal{IR}, e_r, \mathsf{bitmap})$, where $\mathsf{bitmap}$ identifies $\mathsf{Signers}(UC.C^\mathsf{r})$ in the order of $T_{e_r}$ \\
+$a_{0x0101}$ & $(e, \nu, m, s)$: epoch, validator, vote payload, partial signature & $(\mathsf{ok}, n, h_\mathsf{vote})$, the voted round and state authenticator parsed from $m$ \\
+$a_{0x0102}$ & $(h, \mathsf{sid}, v, \pinc)$: root, key, value, inclusion certificate & $\mathsf{ok}$, per Sec.~\ref{VerifyInclusionProof} \\
+\end{longtable}
+
+\section{Genesis State}\label{app:evm-genesis}
+
+The genesis state of the partition consists of the contracts of Table~\ref{ta:evm-genesis} at reserved addresses, and the allocation of the genesis supply $S_0$ to the allocation contracts among them. No externally owned account holds a genesis balance.
+
+\begin{longtable}{p{3.4cm}p{7.2cm}p{2.8cm}}
+\caption{Genesis contracts.}\label{ta:evm-genesis}\\
+\textbf{Contract} & \textbf{Role} & \textbf{Upgradeable} \\
+\hline
+\endfirsthead
+\textbf{Contract} & \textbf{Role} & \textbf{Upgradeable} \\
+\hline
+\endhead
+seal registry & Sec.~\ref{app:evm-seal-tx} & no \\
+wrapped UCT & fungible-interface claim on native balance & no \\
+fee collector & receives priority fees; splits to reward pot and treasury & no \\
+treasury & receives slashed stake and the treasury fee share; timelocked spending under an authority separate from parameter governance & no \\
+emission pool & holds the reward allocation; releases per Sec.~\ref{sec:gov-rewards} & no \\
+allocation contracts & one per genesis allocation, releasing on a schedule keyed to $n_r$ & no \\
+stake registry & $\mathcal{G}$ of Sec.~\ref{sec:gov-pos}, with per-validator share accounting & by governance \\
+epoch manager & election and candidate record, Sec.~\ref{sec:gov-election} & by governance \\
+slashing & Sec.~\ref{sec:gov-slashing} & by governance \\
+governance & parameter registry with timelock; enforces Sec.~\ref{sec:gov-invariants} at proposal time & by governance \\
+inbox & Sec.~\ref{app:gov-forced-inclusion} & by governance \\
+vault & Appendix~\ref{app:bridging-enshrined} & no \\
+\end{longtable}
+
+A contract that holds or moves native balance is not upgradeable. Every schedule in a genesis contract is expressed in certified rounds (Sec.~\ref{sec:evm-round-params}).
+
+\section{Candidate Record}\label{app:gov-candidate}
+
+The candidate record of Sec.~\ref{sec:gov-election} is the CBOR array
+\[
+	c_{e+1} = (\alpha,\; e+1,\; A_e,\; \langle (\nu_1, b_{\nu_1}), \ldots, (\nu_N, b_{\nu_N}) \rangle,\; k_{e+1},\; h_e) ,
+\]
+with entries sorted by $\nu$ bytewise and each $b_\nu$ the bonded stake in whole units of UCT, as an unsigned 64-bit integer. The epoch manager writes $h_c = H(c_{e+1})$ to storage slot $\kappa_c$ of its own account at round $S_e$, and emits $c_{e+1}$ in full as an event. $\kappa_c$ is a constant of the partition description.
+
+\section{Trust Base Record Derivation}\label{app:gov-trust-base}
+
+A BFT Core validator derives $T_{e+1}$ (Table~\ref{ta:t-drc}) from a verified candidate as in Table~\ref{ta:gov-derive}. Stakes are copied without scaling.
+
+\begin{longtable}{p{2.6cm}p{5.4cm}p{5.4cm}}
+\caption{Candidate to trust base record.}\label{ta:gov-derive}\\
+\textbf{$T_{e+1}$ field} & \textbf{Source} & \textbf{Notes} \\
+\hline
+\endfirsthead
+\textbf{$T_{e+1}$ field} & \textbf{Source} & \textbf{Notes} \\
+\hline
+\endhead
+1. $\alpha$ & $c_{e+1}.\alpha$ & must equal $\mathcal{T}.\alpha$ \\
+2. $e$ & $c_{e+1}.(e+1)$ & must equal $T_e.e + 1$ \\
+3. $n_e$ & $c_{e+1}.A_e$ & activation round \\
+4. $\{\nu, b_\nu\}_e$ & $c_{e+1}$ entries & \\
+5. $k_e$ & $c_{e+1}.k_{e+1}$ & must equal $\lfloor \tfrac{2}{3}\sum b_\nu\rfloor + 1$ \\
+6. $r$ & state summary at activation & per Sec.~\ref{sec:bft-epoch-change} \\
+7. $h_\mathsf{cr}$ & $h_c$ & \\
+8. $h_{e-1}$ & $H(T_e)$ & must equal $c_{e+1}.h_e$ \\
+9. $s_{e-1}$ & assembled signatures & $\ge k_e$ of epoch-$e$ stake \\
+\end{longtable}
+
+The validator verifies the candidate before signing by
+\[
+	\mathsf{VerifyStateProof}(UC.\mathcal{IR}.h,\; a_\mathsf{em},\; \kappa_c,\; h_c,\; \pi_\mathsf{s}) = 1
+\]
+(Appendix~\ref{app:bridging-enshrined}) for a certificate $UC$ of the governance partition it holds, where $a_\mathsf{em}$ is the epoch manager address. Signatures are exchanged among the validators of epoch $e$ over the BFT Core's communication layer. Any validator holding signatures of at least $k_e$ stake submits the record as the epoch change of Sec.~\ref{sec:bft-epoch-change}.
+
+\section{Evidence}\label{app:gov-evidence}
+
+Double-signing evidence is the CBOR array $(e, \nu, m_1, s_1, m_2, s_2)$ where $m_1 \ne m_2$ are consensus vote payloads of the same round and $s_1, s_2$ are $\nu$'s partial signatures over them. The slashing contract accepts it iff $a_{0x0101}$ returns $\mathsf{ok}$ for both pairs with equal voted rounds and different state authenticators, $\nu \in T_e$, and the round is within $\Delta_\mathsf{ev}$ of the current certified round. Each accepted evidence is recorded by $(e, \nu, n)$ and not accepted twice.
+
+Downtime is established from $P_e[\nu]$ and $N_e$ for a completed epoch $e$ and requires no submission.
+
+\section{Forced Inclusion}\label{app:gov-forced-inclusion}
+
+A transaction addressed to the governance partition MAY be submitted to any BFT Core validator. The BFT Core maintains an ordered list of pending submissions and includes its digest $h_\mathsf{fi}$ in the governance partition's statistical record (Sec.~\ref{statistical-record}), which is bound by $\mathsf{TE}.h_\mathsf{sr}$ and thus certified. A submission is \emph{due} $K$ blocks after the first certificate whose $h_\mathsf{fi}$ covers it. The inbox contract records included submissions.
+
+\begin{ruledef*}{Forced Inclusion} \\
+	A block of the governance partition that does not include every due submission is invalid.
+\end{ruledef*}
+
+The rule is enforced by the validators of the partition in the same manner as the Seal Transaction rule: each validator knows the certified $h_\mathsf{fi}$ from $UC_-$ and rejects a proposed block that omits a due entry.
+
+\section{Parameters}\label{app:gov-params}
+
+Table~\ref{ta:gov-params} lists the free parameters of the governance mechanisms. \emph{Fixed} values are set by this specification; \emph{Rule} entries are mandatory constraints; \emph{Policy} values are chosen by governance within the rules and published. Round-denominated values are certified BFT Core rounds.
+
+\begin{longtable}{p{2.4cm}p{6.2cm}p{1.4cm}p{3.4cm}}
+\caption{Governance parameters.}\label{ta:gov-params}\\
+\textbf{Parameter} & \textbf{Meaning} & \textbf{Status} & \textbf{Constraint} \\
+\hline
+\endfirsthead
+\textbf{Parameter} & \textbf{Meaning} & \textbf{Status} & \textbf{Constraint} \\
+\hline
+\endhead
+$L$ & epoch length in rounds & Policy & \\
+$\Delta_\mathsf{act}$ & rounds from snapshot to activation & Policy & covers derivation and signature exchange \\
+$\Delta_\mathsf{unbond}$ & unbonding delay & Policy & Sec.~\ref{sec:gov-invariants} (1), (2) \\
+$\Delta_\mathsf{ev}$ & double-signing evidence window & Policy & \\
+$\Delta_\mathsf{down}$ & downtime window & Policy & \\
+$\Delta_\mathsf{ext}$ & maximum tolerated epoch extension & Policy & \\
+$\Delta_\mathsf{ws}$ & weak-subjectivity window & Policy & $\le E_\mathsf{tb}$ epochs \\
+$\Delta_\mathsf{jail}$ & minimum jail duration & Policy & \\
+$\theta$ & downtime participation threshold & Policy & $0 < \theta < 1$ \\
+$N_\mathsf{max}$ & maximum elected validators & Policy & Sec.~\ref{sec:gov-invariants} (3) \\
+$b_\mathsf{min}$ & minimum self-bonded stake & Policy & Sec.~\ref{sec:gov-invariants} (3) \\
+$\phi_\mathsf{ds}, \phi_\mathsf{down}$ & slash fractions per evidence kind & Policy & $\phi_\mathsf{down} < \phi_\mathsf{ds} \le 1$ \\
+commission bound & maximum commission and per-epoch change & Policy & \\
+$\mathcal{E}_\mathsf{sched}$ & emission schedule & Policy & capped by the pool \\
+fee split & collector share to reward pot and treasury & Policy & sums to $1$ \\
+$K$ & forced-inclusion deadline in blocks & Policy & \\
+step budget & maximum verification steps of a direct deposit & Policy & Appendix~\ref{app:bridging-enshrined} \\
+\end{longtable}

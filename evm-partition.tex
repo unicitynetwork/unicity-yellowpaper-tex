@@ -1,0 +1,106 @@
+\chapter{Enshrined EVM Partition}\label{ch:evm}
+
+\section{Overview}
+
+An \emph{enshrined EVM partition}\index{enshrined EVM partition}\index{partition!enshrined EVM} is a partition of standard type $\mathsf{st} = 8$ (Sec.~\ref{sec:standard-partition-types}) whose shard state is an account-based execution environment compatible with the Ethereum Virtual Machine. A shard of the partition is operated by a set of validators $\mathcal{V}$ and certified by the BFT Core through the same certification request and Unicity Certificate as any other partition. Each partition round produces at most one \emph{block}\index{block}, an ordered list of transactions together with the execution state that results from applying them to the previously certified state.
+
+The partition is \emph{enshrined}\index{enshrined}: its validator set is the BFT Core validator set of the same epoch (Sec.~\ref{sec:evm-validators}), and its state receives the Unicity Seal of its own previous round as a mandatory input of every block (Sec.~\ref{sec:evm-seal-feed}). This establishes an authenticated channel from the Consensus Layer into the execution environment. The partition executes Unicity Tokenomics: the Governance contracts (Chapter~\ref{ch:governance}) and the native currency (Sec.~\ref{sec:evm-native-currency}).
+
+\section{Rounds and Blocks}\label{sec:evm-rounds}
+
+A block is a tuple $\mathcal{B} = (\mathsf{hdr}, \langle \mathsf{tx}_1, \ldots, \mathsf{tx}_m \rangle)$ with header $\mathsf{hdr}$ and block hash $h_b = H(\mathsf{hdr})$\index{$h_b$ (block hash)}. The header commits to the parent block hash, the post-execution state root, and the round parameters of Sec.~\ref{sec:evm-round-params}. The execution semantics of transactions and the derivation of the state root from the previous state and the transaction list are those of the execution environment, fixed by the partition's configuration (Appendix~\ref{app:evm-config}).
+
+The shard input record of the partition (Sec.~\ref{shard-input-record}) is extended by the partition type with the block hash of the round:
+\[
+	\mathcal{IR} = (n, e, h', h, t, h_b), \qquad h_b \in \hashtype\opt ,
+\]
+where $h'$ and $h$ are the execution state roots before and after the round, and $t$ is the reference time of the previous Unicity Seal. A round in which no block is produced is a \emph{quiet round}\index{quiet round}.
+
+\begin{ruledef*}{Quiet Round} \\
+	$\mathcal{IR}.h = \mathcal{IR}.h' \iff \mathcal{IR}.h_b = \bot$. A certification request violating this pairing is invalid.
+\end{ruledef*}
+
+The leader of a round is $\mathsf{TE}.\nu_\ell$ of the technical record delivered with the previous Unicity Certificate. The leader builds the block and disseminates it to the other validators of the shard; every validator, the leader included, executes the block against its own copy of the certified state and submits a certification request only if the resulting state root is the one the block claims.
+
+\section{Round Parameters}\label{sec:evm-round-params}
+
+Every header field that a stand-alone EVM chain obtains from an external beacon or from the discretion of the block producer is instead derived deterministically from the Unicity Certificate $UC_-$ that concluded the previous round. Let $C^\mathsf{r}_- = UC_-.C^\mathsf{r}$ and let $\mathsf{TE}_-$ be the technical record delivered with $UC_-$. Then:
+\begin{itemize}
+	\item the round number is $\mathsf{TE}_-.n_r$ and the epoch is $\mathsf{TE}_-.e_r$;
+	\item the block producer is $\mathsf{TE}_-.\nu_\ell$;
+	\item the block timestamp is $t_b = \max(C^\mathsf{r}_-.t_r,\; t_{b-1} + 1)$, where $t_{b-1}$ is the timestamp of the parent block;
+	\item every beacon-derived field $x$ is $H(\mathsf{DOM}_x, C^\mathsf{r}_-.r, \mathsf{TE}_-.n_r)$, with a field-specific domain separator $\mathsf{DOM}_x$ (Appendix~\ref{app:evm-round-params});
+	\item the fee recipient is the fee collector contract of Sec.~\ref{sec:gov-fees};
+	\item the list of protocol-level balance credits is empty.
+\end{itemize}
+Every validator derives these values independently from its own copy of $UC_-$ and rejects a proposed block whose header disagrees in any of them. The block producer has no discretion over the header beyond the transaction list.
+
+\paragraph{Block clock.} Since $C^\mathsf{r}.t_r$ has one-second precision and rounds may be shorter than one second, $t_b$ advances by at least one per block and may run ahead of $t_r$. The block timestamp is a monotone counter, not a clock.
+
+\begin{ruledef*}{Certified Round Clock} \\
+	Every time-dependent rule of a contract hosted by the partition, including the governance and currency mechanisms of Chapter~\ref{ch:governance}, is expressed in terms of the certified BFT Core round number $n_r$ available from partition state (Sec.~\ref{sec:evm-seal-feed}), and never in terms of $t_b$.
+\end{ruledef*}
+
+\section{Validity}\label{sec:evm-validity}
+
+The consistency proof type of the partition (Sec.~\ref{sec:consistency-proof}) is $\mathbb{CP} = \mathbb{W}\opt$: a certification request carries an optional \emph{validity witness}\index{validity witness} $w$. The verification predicate $\gamma_{CP}(\mathcal{IR}, w)$ holds iff the Quiet Round rule holds for $\mathcal{IR}$ and, when $w \ne \bot$, $w$ establishes that executing the block with hash $\mathcal{IR}.h_b$ against the state committed by $\mathcal{IR}.h'$ yields the state committed by $\mathcal{IR}.h$.
+
+The type of consistency proof is fixed by partition description record:
+
+\begin{description}
+	\item[Attested] $w = \bot$. The BFT Core certifies $\mathcal{IR}.h$ when a majority of $\mathcal{V}$ submits identical requests (Sec.~\ref{sec:bft-functional}), each validator having re-executed the block before submitting. The safety assumption is an honest majority of $\mathcal{V}$. For an enshrined partition $\mathcal{V}$ is the BFT Core validator set, whose fault assumption is stronger, so no new trust assumption is introduced.
+	\item[Proven] $w$ is an execution witness permitting stateless re-execution, or a succinct validity proof (Appendix~\ref{app:bridging-primitives}) of the transition. The BFT Core verifies $w$. The majority rule ensures availability, not safety.
+\end{description}
+
+Both types certify the same relation. A partition may move from one to the other at an epoch boundary.
+
+\section{Seal Feed}\label{sec:evm-seal-feed}
+
+The first transaction of every block is the \emph{seal transaction}\index{seal transaction}: a transaction from a reserved system address, consuming no fee, whose payload is $UC_-$. Executing it records in partition state:
+\begin{itemize}
+	\item the seal $C^\mathsf{r}_-$: its round $n_r$, epoch $e_r$, time $t_r$, and Unicity Tree root $r$;
+	\item the set $\mathsf{Signers}(C^\mathsf{r}_-) \subseteq \mathcal{V}^\mathsf{r}_{e_r}$\index{$\mathsf{Signers}$ (seal signer set)} of BFT Core validators whose partial signatures form $C^\mathsf{r}_-.s$, which the signature scheme of the BFT Core exposes (Sec.~\ref{sec:signature-aggregation});
+	\item the Unicity Trust Base record $T_{e_r}$ of the seal's epoch (when not yet recorded).
+\end{itemize}
+
+\begin{ruledef*}{Seal Transaction} \\
+	A block whose first transaction is absent, malformed, or records a certificate other than the one each validator received for the previous round is invalid. A validator does not submit a certification request for an invalid block.
+\end{ruledef*}
+
+Partition state therefore holds an authenticated copy of the Consensus Layer's recent history: the certified round clock, the per-round signer sets, and the trust base. Contracts and built-in functions read these values. Certificates other than $UC_-$ may additionally be recorded by any transaction that presents a certificate verifying under the recorded trust base.
+
+\begin{ruledef*}{Seal Feed} \\
+	The Unicity Trust Base, the certified round number, and signer participation available to a contract or built-in function are recorded by seal transactions. No node-local source is consulted.
+\end{ruledef*}
+
+\section{Validator Set}\label{sec:evm-validators}
+
+\begin{ruledef*}{Enshrined Validator Set} \\
+	For every BFT Core epoch $e$, the validator set of every shard of the enshrined EVM partition is $\mathcal{V}^\mathsf{r}_e = \{\nu \colon (\nu, b_\nu) \in T_e\}$, and the partition's epoch changes at round $n_e$ of Table~\ref{ta:t-drc}.
+\end{ruledef*}
+
+The partition's validator assignment records (Chapter~\ref{ch:governance}) are consequently derived from the Unicity Trust Base rather than produced independently. Each BFT Core validator operates one execution node of the partition. The identity of the execution node is the identity of the validator; its signing key may differ and is bound through the validator's registration (Sec.~\ref{sec:gov-pos}).
+
+\section{Native Currency}\label{sec:evm-native-currency}
+
+The native currency of the enshrined partition is \emph{UCT}\index{UCT}\index{native currency}. Transaction fees are paid in it, stakes are bonded in it, and rewards are denominated in it.
+
+The total supply is fixed at genesis. Let $S_0$ denote the genesis supply, allocated in full to contracts fixed by the genesis state (Appendix~\ref{app:evm-genesis}). No transition of the partition creates UCT. The only transition that destroys UCT is the protocol base fee of transaction execution. For every certified round $n$,
+\[
+	\mathsf{Supply}(n) = S_0 - \mathsf{Burn}(n) ,
+\]
+where $\mathsf{Burn}(n)$ is the cumulative base fee consumed up to round $n$. Every other movement of value, including staking rewards, fee distribution, slashing, and bridging (Sec.~\ref{sec:bridge-enshrined}), is a transfer between accounts and preserves $\mathsf{Supply}$.
+
+At the Unicity Execution layer, a wrapped representation of UCT, conforming to the fungible token interface is used. It is a claim on native balance held by the wrapper contract and does not change $\mathsf{Supply}$.
+
+\section{Built-in Functions}\label{sec:evm-builtins}
+
+The execution environment provides the following functions natively, at fixed addresses (Appendix~\ref{app:evm-builtins}). Each is a pure function of its arguments and of partition state.
+
+\begin{description}
+	\item[$\mathsf{VerifyUnicityCert}$] as in Sec.~\ref{VerifyUnicityCert}, against the trust base recorded by the seal feed. Returns validity, the certified $\mathcal{IR}$, and $\mathsf{Signers}(C^\mathsf{r})$.
+	\item[$\mathsf{VerifyValidatorSignature}$] verifies one BFT Core validator's partial signature over a consensus vote against the trust base of the vote's epoch, and returns the voted round and state authenticator. This is the primitive of double-signing evidence (Sec.~\ref{sec:gov-slashing}).
+	\item[$\mathsf{VerifyInclusion}$] the inclusion certificate verification of Sec.~\ref{VerifyInclusionProof} against a supplied root.
+\end{description}
+
+Together these make Unicity Certificates, inclusion proofs, and therefore Unicity tokens (Chapter~\ref{ch:execution-layer}) verifiable by contracts at native cost. The partition and the Execution Layer share one root of trust, so value moves between them by cryptographic verification rather than through a bridge operator (Sec.~\ref{sec:bridge-enshrined}).

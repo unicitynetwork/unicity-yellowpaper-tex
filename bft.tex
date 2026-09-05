@@ -1333,7 +1333,7 @@ Table~\ref{ta:when-epoch} provides a non-exhaustive list of configuration change
 
 Adding and removing of validators may incur changes in the respective quorum sizes. Communication layer changes are entirely handled by the communication layer. By ``adding or removing a validator'' we mean a change in actively participating validator identifier sets.
 
-\section{BFT Core Epoch Change}
+\section{BFT Core Epoch Change}\label{sec:bft-epoch-change}
 
 In order to facilitate a dynamic, responsive BFT Core, it is necessary to adjust its parameters on the fly. In particular, it is necessary to add new validators and retire some existing ones to maintain a healthy validator set, due to changing requirements and operating conditions.
 
@@ -1717,7 +1717,7 @@ The Unicity Trust Base Record is defined by Table~\ref{ta:t-drc}.
 	\end{center}
 \end{table}
 
-Fields 1, 2, 4 and 5 are copied from the referenced Governance Record. Initially, the stakes are fixed to $1$. When appropriate orchestrating processes implementing (delegated) Proof of Stake mechanisms are in place, the stakes reflect the epoch's locked stake amounts of each particular validator.
+Fields 1, 2, 4 and 5 are copied from the referenced Governance Record. Under Proof of Authority governance (Sec.~\ref{sec:gov-poa}) every stake is $1$. Under Proof of Stake governance the stakes are the bonded amounts of the epoch's validators as elected by the Governance Body (Sec.~\ref{sec:gov-election}), and the record is derived from the certified candidate as in Sec.~\ref{sec:gov-trust-base}.
 
 Unicity Trust Base is a chain of records defined by Table~\ref{ta:t-drc}.
 
@@ -1726,7 +1726,7 @@ Unicity Seal is a record signed by the validator set of the respective epoch as 
 The verification functions are as defined in \ref{ch:m-rc}, where the signatures are interpreted in broader sense as multi-party signatures, created by respective quorums of validators.
 
 
-\subsection{Signature Aggregation}
+\subsection{Signature Aggregation}\label{sec:signature-aggregation}
 
 This is an optimization of Distributed BFT Core data structures, reducing the sizes of produced proofs and the trust base. It is based on a cryptographic primitive implementing the ``non-interactive, accountable subgroup multi-signature'', allowing identification of all parties whose (part-) signatures are aggregated into a final, aggregate signature. On the case of aggregatable signature schemes, the m-of-n aggregation of public keys is non-trivial though\footnote{See e.g., \url{https://eprint.iacr.org/2018/483}}, thus, it may be implemented further down the roadmap.
 

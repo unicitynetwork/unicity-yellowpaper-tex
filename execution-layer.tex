@@ -1,4 +1,4 @@
-\chapter{Execution Layer}
+\chapter{Execution Layer}\label{ch:execution-layer}
 
 The execution layer handles off-chain transaction processing and business logic. Tokens are self-contained digital assets transferred peer-to-peer between users. Only cryptographic commitments to state transitions are submitted to the Aggregation Layer for double-spending prevention. Transaction execution and verification are performed by the interested parties (recipients), not by consensus participants. This design moves computational overhead off-chain while maintaining trustless guarantees against double-spending.
 
@@ -610,6 +610,14 @@ The vault verifies the proof, checks $h_\mathsf{cfg}$ and that $h_\mathcal{T}$ i
 \end{description}
 
 \paragraph{Relation upgrades.} The verification key $\mathsf{vk}$ is immutable once a vault is deployed: this is what makes proof verification trustworthy, since no party --- including the deployer --- can silently swap in a different relation later. The consequence is that fixing a bug in the proving relation, or extending it, requires deploying a \emph{new} vault under a new $\mathsf{vk}$; it cannot be done in place. The old and new vaults share no state, so value locked under the superseded configuration must be returned under the old relation before, or independently of, adopting the new one. Appendix~\ref{app:bridging-upgrades} details the upgrade procedure.
+
+\subsection{Enshrined Settlement Chain}\label{sec:bridge-enshrined}
+
+When the settlement chain $\chi$ is an enshrined EVM partition of the same network (Chapter~\ref{ch:evm}), then there are following simplifications.
+
+No wait for external finality. A lock recorded in the partition's state is final once the round containing it is certified, since a certified block cannot be reorganised. The oracle $\Call{LockFinal}{}$ is realized by verifying a Unicity Certificate of the partition against $\mathcal{T}$ together with a state proof of the lock record under the certified state root $UC.\mathcal{IR}.h$. Both are present in the backing reason, so it is self-contained, and every recipient verifies it against their existing trust base.
+
+The vault holds $\mathcal{T}$ in its contract state (Sec.~\ref{sec:evm-seal-feed}) and verifies certificates natively (Sec.~\ref{sec:evm-builtins}). The allow-list of trust base hashes is replaced by the recorded trust base bounded by the weak-subjectivity window, and the return relation may be evaluated by the vault directly, one burn at a time under a verification budget, with the succinct proof retained for token histories that exceed it. Solvency, replay-freeness and authenticity hold as in Sec.~\ref{sec:bridge-security}, and custody preserves $\mathsf{Supply}$ (Sec.~\ref{sec:evm-native-currency}).
 
 The full data structures, the proving relation, the settlement procedure, and the batched proving mechanism are in Appendix~\ref{app:bridging}.
 

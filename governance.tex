@@ -1,98 +1,152 @@
 \chapter{Introduction}
 
-By \emph{governance}\index{governance}, we mean the operational management and re-configuration of a dynamic Unicity Platform instance. Governance processes manage the validators and other nodes, manage the lifecycle of partitions and govern sharding, manage incentives to the participants, and manage updates to the system.
+By \emph{governance}\index{governance}, we mean the operational management and re-configuration of a running Unicity Platform instance: the validator sets of the BFT Core and of the partitions, the lifecycle of partitions and shards, incentives to participants, and updates to the system. Governance parameters and algorithms change only through governance.
 
-Governance\index{governance} is an organizational process run by the Unicity Foundation, and potentially involving on-chain community voting (``coinvote'') to make high-level governance decisions, which become binding to the Foundation. Governance parameters and algorithms can be changed only through the Governance.
+Governance is architected in a modular way. The \emph{Governance Body}\index{Governance Body} is an abstract entity that produces change records consumed by the rest of the platform. It may implement different mechanisms, Proof of Authority or Proof of Stake, behind the same record formats. The Governance Body implements a number of independent \emph{Governance Processes}\index{Governance Process}, each defined by the records it produces.
 
-
-\section{Governance of the Dynamic Distributed Machine}
-
-The sections so far document a blockchain system which is entirely bootstrapped and managed by a centralized entity. This includes both administrative management and technical management, in the form of system administrators implementing requested changes. For example, if a validator wants to join the Unicity platform, the entity must give it explicitly a permit, and this is executed as a change made by system administrators. Analogously, in order to add a new partition, the change must be approved and executed by trusted entities. This may include restarting of the system.
-
-This section is about implementing Unicity as a continuously running, decentralized and permission-less system. In the final form, it relies on algorithmic, on-chain governance implementing delegated proof of stake mechanisms and the economic security layer.
-
-The launch as a permission-less, PoS controlled, decentralized blockchain is a fragile affair, due to initial instability (low number of validators, low locked stake, unpredictable usage patterns). Therefore, the system launches under the support and control of Unicity Foundation, and a gradual roadmap to full decentralization follows. While executing the roadmap, automated, on-chain governance processes, briefly described in the following sections, are taking over.
-
-The governance is architected in a modular way. The Governance Body is an abstract entity, possibly implementing different mechanisms, like Proof of Authority, Proof of Stake, Delegated Proof of Stake.
-
-The Governance Body implements a number of modular Governance Processes.
-
+On the Unicity mainnet the Governance Body is instantiated as a set of contracts hosted by the enshrined EVM partition (Chapter~\ref{ch:evm}), called the \emph{governance partition}\index{governance partition} in this chapter. Its state is certified by the BFT Core every round, and the BFT Core's own seals are fed back into it, so the two layers observe each other through certified data alone.
 
 
 \chapter{Data Flow}
 
-This section describes the ``control plane'' of Unicity Distributed Machine, complementing the ``data plane'' of user transaction processing.
-
+This chapter describes the ``control plane'' of the Unicity Distributed Machine, complementing the ``data plane'' of user transaction processing.
 
 \section{Governance Body}
 
-The Governance Body is an abstract entity which manages the configuration of Unicity Network. It produces \emph{change records}\index{change record}. Change record formats of different governance processes are documented in the following subsections.
-
+The Governance Body manages the configuration of a Unicity Network. It produces \emph{change records}\index{change record}, whose formats per Governance Process are documented in Chapter~\ref{ch:gov-processes}. A change record becomes effective when the component it addresses adopts it at an epoch boundary (Sec.~\ref{sec:bft-epoch-change}).
 
 \subsection{How a Validator joins a Partition}
 
-Validators rely on configuration agents for performing any steps involving user-level communication with other partitions and shards. The process works like this:
+Validators rely on \emph{configuration agents}\index{configuration agent} for performing steps that involve user-level communication with other partitions and shards. The process works like this:
 
 \begin{itemize}
-	\item Configuration Agent detects a new Change Record it is involved with, learns the partition identifier and shard number
-	\item Configuration Agent obtains the current epoch number from the shard
-	\item Configuration Agent obtains the Change Records from current to the joining one (if not known)
-	\item Configuration Agent activates the node process by making config API call providing necessary information
-	\item Node continues as described in Section~\ref{sec:shard-node-joining}.
+	\item The configuration agent detects a new change record it is involved with, and learns the partition identifier and shard identifier.
+	\item The configuration agent obtains the current epoch number from the shard.
+	\item The configuration agent obtains the change records from the current one to the joining one, if not yet known.
+	\item The configuration agent activates the node process, providing the necessary configuration.
+	\item The node continues as described in Sec.~\ref{sec:shard-node-joining}.
 \end{itemize}
 
+\section{Information Flows}\label{sec:gov-flows}
 
-\section{BFT Core}
+Four flows connect the governance partition to the rest of the platform. Each is authenticated by certified data, and none relies on a trusted intermediary.
 
-The BFT Core plays active role in enforcing and synchronizing the Governance. It initiates epoch changes and accepts UC Requests only from valid members of partitions/shards. In order to do so, it must have access to authentic change requests.
+\begin{description}
+	\item[Seal feed] Consensus Layer to governance partition. Every block of the governance partition records the Unicity Seal of the partition's previous round, its signer set, and the trust base of the seal's epoch (Sec.~\ref{sec:evm-seal-feed}). This is the source of the certified round clock, of participation accounting (Sec.~\ref{sec:gov-rewards}), and of the trust base used by built-in verification.
+	\item[Validator assignment] Governance partition to Consensus Layer. The elected validator set of the next epoch is committed in the certified state of the governance partition. Each BFT Core validator reads and verifies it against a state root it has itself certified, and co-signs the resulting Unicity Trust Base record (Sec.~\ref{sec:gov-trust-base}). No validator requires an execution node for this step.
+	\item[Evidence] Consensus Layer to governance partition. A validator that observes conflicting consensus votes submits them as a transaction; verification is by built-in function (Sec.~\ref{sec:gov-slashing}). Submission is permissionless.
+	\item[Value] Between the governance partition and the Execution Layer, in both directions, by lock on the partition and mint on the Execution Layer, and by burn on the Execution Layer and release on the partition (Sec.~\ref{sec:bridge-enshrined}).
+\end{description}
 
-It is assumed, that the party who runs a BFT Core validator authenticates the change requests off-band.
+A fifth flow, \emph{forced inclusion}\index{forced inclusion}, protects the second and third: a transaction addressed to the governance partition may be submitted to the BFT Core, which commits an ordered digest of pending submissions into the data it certifies; a block of the governance partition that omits a due submission is invalid (Appendix~\ref{app:gov-forced-inclusion}). A block producer therefore cannot control the validator set by withholding transactions.
+
 
 \chapter{Governance Mechanisms}
 
-\section{Proof of Authority}
+\section{Proof of Authority}\label{sec:gov-poa}
 
-In the Proof of Authority mechanism, a permissioned, \emph{authorized} entity provides the governance information by sending signed transactions to the governance partition.
+Under \emph{Proof of Authority}\index{PoA (Proof of Authority)}, the validator sets are fixed by a permissioned entity, every stake $b_\nu$ equals $1$, and the Governance Body's records are produced by that entity. The reward and fee mechanisms of Sections~\ref{sec:gov-rewards} and~\ref{sec:gov-fees} apply unchanged, with equal weights.
 
-\section{Proof of Stake}
+\section{Proof of Stake}\label{sec:gov-pos}
 
-Proof of Stake mechanisms provide decentralization, permissionlessness and \emph{Sybil attack}\footnote{An entity generates an arbitrary number of identities in order to obtain unfair representation strength in a distributed algorithm}\index{Sybil attack} protection.
+\emph{Proof of Stake}\index{PoS (Proof of Stake)} bases the right to validate on a bonded amount of the native currency UCT (Sec.~\ref{sec:evm-native-currency}), so that acquiring voting power has a capital cost and misbehaviour has a capital penalty. Voting power is proportional to bonded stake: the quorum of an epoch is a sum of stakes, $k_e > \tfrac{2}{3}\sum_\nu b_\nu$ for the BFT Core.
 
-Proof of Stake mechanism\index{PoS (Proof of Stake)} is based on the fact that there is a finite amount of certain backing asset, in Unicity's case it is the native currency, ALPHA. When each validator presents a proof of locking a certain amount of ALPHA, it is guaranteed, that there is a real capital cost involved and hard economical limits of potential power grab.
+\subsection{Stake Registry}
 
-Also, the staking mechanism provides a commitment and shared ownership structure for the Unicity Community.
+The \emph{stake registry}\index{stake registry ($\mathcal{G}$)} $\mathcal{G}$ is part of the state of the governance partition. For each registered validator $\nu$ it records the consensus public key $\mathsf{pk}_\nu$, the self-bonded stake $b^\mathsf{self}_\nu$, the delegated stake $b^\mathsf{del}_\nu$, and a status in $\{\textsc{active}, \textsc{jailed}, \textsc{exiting}\}$. The bonded stake of $\nu$ is $b_\nu = b^\mathsf{self}_\nu + b^\mathsf{del}_\nu$.
 
-Validator's voting power in consensus correlates to its staked amount. That is, votes have weights, and the quorum size is defined as the arithmetic sum of stakes of agreeing validators which is necessary to reach a consensus.
-
-The leader election algorithm may use stake amounts as an input, so that the probability of becoming a leader correlates to the stake amount (assuming PoS).
-
-\section{Proof of Work}
-% TODO write me
-
-\section{Tokenomics Toolbox}
-
-Tokenomics is the economic security layer of the Unicity Platform. It extends the security beyond traditional assumptions of distributed systems, e.g., a certain ratio of honest nodes.
-
-Governance implements the tokenomics layer. In order to do so, there are certain tools and levers.
-
+The registry changes only by transactions of the governance partition:
 \begin{description}
-	\item[Incentives] are payouts in ALPHA currency to incentivize validator participation in the Unicity System. There are incentives for staking (reward for capital cost) and incentives for providing secure and highly available validation service (reward for computation effort).
-	\item[Reputation] system improves the stability of the system, by incentivizing long-term identities and stable and high-quality behavior of validators.
-	\item[Slashing] is a mechanism enabled by staking: to disincentivize malicious behavior, it is possible to forfeit part or all of the stake as a punitive measure.
-	\item[Stake Limits] per validator allow the system to influence the number of participating physical validator machines; e.g., when there is an upper limit of staking rewards per machine, the stakers are incentivized to bring in more machine instances.
-	\item[Liquid Staking] is a mechanism where otherwise locked stake can be used for other purposes, for example used for staking in multiple partitions. This allows stakers to achieve better yield at the cost of higher risks.
-	\item[Delegated Proof of Stake] is an extension to PoS where external parties can delegate their state to specific validator nodes. Crucially, this democratizes the staking, so that non-sophisticated parties can participate, and also brings in external knowledge about the trustfulness of validators: delegators choose which validators they are placing their stakes on.
+	\item[Register] binds a validator identity to a consensus key and an owner account, with $b^\mathsf{self}_\nu \ge b_\mathsf{min}$.
+	\item[Bond, Delegate] increase $b^\mathsf{self}_\nu$ or $b^\mathsf{del}_\nu$ by transfer of UCT into the registry.
+	\item[Unbond] moves stake into an unbonding queue; it becomes withdrawable after $\Delta_\mathsf{unbond}$ certified rounds and remains slashable until then.
+	\item[Rotate] replaces $\mathsf{pk}_\nu$; the new key takes effect at the next epoch.
+	\item[Unassign] marks $\nu$ as exiting; it is excluded from the next election.
 \end{description}
+Delegated stake is accounted per validator by shares, so that rewards and slashing apply proportionally to delegators, less a commission fixed by the validator and bounded by governance.
+
+\subsection{Election}\label{sec:gov-election}
+
+Epoch $e$ of the BFT Core has a \emph{snapshot round}\index{snapshot round ($S_e$)} $S_e$ and an \emph{activation round}\index{activation round ($A_e$)} $A_e = S_e + \Delta_\mathsf{act}$, both certified round numbers. At round $S_e$ the governance partition evaluates the election function on the registry:
+\[
+	(\{\nu, b_\nu\}_{e+1},\; k_{e+1}) = \mathsf{Elect}(\mathcal{G}_{S_e}) ,
+\]
+where $\{\nu, b_\nu\}_{e+1}$ consists of the at most $N_\mathsf{max}$ active validators with $b^\mathsf{self}_\nu \ge b_\mathsf{min}$, ordered by $b_\nu$ descending with ties broken by $\nu$, and $k_{e+1} = \lfloor \tfrac{2}{3}\sum b_\nu \rfloor + 1$. $\mathsf{Elect}$ is a pure function of $\mathcal{G}_{S_e}$; stake changes after $S_e$ take effect in epoch $e+2$.
+
+The result is committed as the \emph{candidate record}\index{candidate record}
+\[
+	c_{e+1} = (\alpha,\; e+1,\; A_e,\; \{\nu, b_\nu\}_{e+1},\; k_{e+1},\; h_e), \qquad h_e = H(T_e) ,
+\]
+and its hash $h_c = H(c_{e+1})$ is written to a fixed location of the governance partition's state (Appendix~\ref{app:gov-candidate}).
+
+\begin{ruledef*}{Epoch Extension} \\
+	If no Unicity Trust Base record $T_{e+1}$ is committed by round $A_e$, epoch $e$ continues under $T_e$. A later candidate is issued with a fresh activation round.
+\end{ruledef*}
+
+\section{Trust Base Derivation}\label{sec:gov-trust-base}
+
+The Unicity Trust Base record of epoch $e+1$ (Table~\ref{ta:t-drc}) is derived from the candidate by every BFT Core validator of epoch $e$ independently:
+\begin{enumerate}
+	\item Obtain a Unicity Certificate $UC$ of the governance partition certifying a state root $h$ at a round no earlier than $S_e$. The validator co-signed this certificate; no execution node is required.
+	\item Verify by state proof (Appendix~\ref{app:bridging-enshrined}) that the fixed location holds $h_c$ under $h$, and that $H(c_{e+1}) = h_c$.
+	\item Construct $T_{e+1}$ from $c_{e+1}$ per Appendix~\ref{app:gov-trust-base}, with $h_\mathsf{cr} = h_c$ and $h_e = H(T_e)$.
+	\item Sign $T_{e+1}$ and exchange signatures with the other validators of epoch $e$.
+\end{enumerate}
+When signatures of validators holding at least $k_e$ of the stake of epoch $e$ are assembled, the record is submitted as the BFT Core epoch change (Sec.~\ref{sec:bft-epoch-change}). Because construction is deterministic, all honest validators produce byte-identical records and signatures compose without further coordination.
+
+The derivation is the induction step of the chained trust base: $T_{e+1}$ is computed from state certified under $T_e$ and signed by a quorum of $T_e$. Its security is that of the chain of records (Sec.~\ref{protocol-get-trust-base}), and relying parties bound the age of the records they accept by the weak-subjectivity window $\Delta_\mathsf{ws}$ (Sec.~\ref{sec:gov-invariants}).
+
+\section{Rewards}\label{sec:gov-rewards}
+
+Rewards are paid to BFT Core validators for participation in consensus, measured from the seals recorded by the seal feed. For epoch $e$ let $N_e$ be the number of seals with $e_r = e$ recorded, and for validator $\nu$ let
+\[
+	p_\nu(e) = \bigl|\{\, C^\mathsf{r} \colon C^\mathsf{r}.e_r = e \;\land\; \nu \in \mathsf{Signers}(C^\mathsf{r}) \,\}\bigr|
+\]
+be its \emph{participation}\index{participation ($p_\nu$)}. With weight $w_\nu = 1$ under Proof of Authority and $w_\nu = b_\nu$ under Proof of Stake, the entitlement of $\nu$ for epoch $e$ is
+\[
+	R_\nu(e) = \mathcal{E}(e) \cdot \frac{w_\nu\, p_\nu(e)}{\sum_{\mu} w_\mu\, p_\mu(e)} ,
+	\qquad
+	\mathcal{E}(e) = \min\bigl(\mathcal{E}_\mathsf{sched}(e),\; \mathsf{Pool}(e)\bigr) ,
+\]
+where $\mathcal{E}_\mathsf{sched}$ is the emission schedule and $\mathsf{Pool}(e)$ the balance of the \emph{emission pool}\index{emission pool}, a contract funded at genesis. Emission is release from the pool, never creation, and stops when the pool is exhausted. The fee share of Sec.~\ref{sec:gov-fees} is distributed by the same formula.
+
+Entitlements accrue in partition state and are withdrawn by the validator; no payout is pushed. Delegators receive their share through the validator's share accounting less commission. Because participation is measured from seals, the same mechanism applies under Proof of Authority and Proof of Stake, differing only in $w_\nu$.
+
+\section{Slashing}\label{sec:gov-slashing}
+
+Two kinds of \emph{evidence}\index{slashing!evidence} are recognised:
+\begin{description}
+	\item[Double signing] two partial signatures of $\nu$ over conflicting consensus votes of the same round, each verified by $\mathsf{VerifyValidatorSignature}$ (Sec.~\ref{sec:evm-builtins}). Submission is permissionless and rewarded by a bounty.
+	\item[Downtime] $p_\nu(e) < \theta \cdot N_e$ for a completed epoch $e$, established from partition state without external input.
+\end{description}
+On accepted evidence a fraction of $b_\nu$, fixed per evidence kind, is transferred to the \emph{treasury}\index{treasury} and $\nu$ is jailed until it re-registers after $\Delta_\mathsf{jail}$ rounds. Double-signing evidence is accepted within $\Delta_\mathsf{ev}$ rounds of the offending round.
+
+\begin{ruledef*}{Slashed Stake} \\
+	Slashed stake is transferred, never destroyed. $\mathsf{Supply}$ (Sec.~\ref{sec:evm-native-currency}) is unaffected by slashing.
+\end{ruledef*}
+
+\section{Fees}\label{sec:gov-fees}
+
+The priority fee of every transaction of the governance partition is paid to the \emph{fee collector}\index{fee collector} contract named as fee recipient in every block (Sec.~\ref{sec:evm-round-params}). The collector splits its balance between the reward pot and the treasury in a proportion fixed by governance. The base fee is destroyed by the execution environment and is the only sink of $\mathsf{Supply}$.
+
+\section{Economic Invariants}\label{sec:gov-invariants}
+
+The Governance Body rejects any parameter change that would violate the following. Round-denominated quantities are certified BFT Core rounds.
+\begin{enumerate}
+	\item $\Delta_\mathsf{unbond} > \Delta_\mathsf{ev} + \Delta_\mathsf{down} + \Delta_\mathsf{ext}$, where $\Delta_\mathsf{down}$ is the downtime window and $\Delta_\mathsf{ext}$ the maximum tolerated epoch extension. Stake that misbehaved while active is still bonded when evidence can be presented.
+	\item $\Delta_\mathsf{unbond} > \Delta_\mathsf{ws}$. A validator cannot exit before the last trust base it signed leaves the window in which relying parties still accept it.
+	\item $\dfrac{\sum_\nu b_\nu}{3\, b_\mathsf{min}} < \left\lfloor \dfrac{N}{2} \right\rfloor + 1$ for the elected size $N$. An adversary bounded to one third of stake cannot occupy a majority of seats, so the attested instantiation of Sec.~\ref{sec:evm-validity} keeps its honest-majority precondition.
+	\item $\mathcal{E}(e) \le \mathsf{Pool}(e)$, enforced by construction in Sec.~\ref{sec:gov-rewards}.
+\end{enumerate}
 
 
-\chapter{Governance Processes}
+\chapter{Governance Processes}\label{ch:gov-processes}
 
-Governance is divided logically to a set of independent processes. Following subsections detail the interface between Unicity Platform and the Governance: expectations on Governance Processes and their output data structures. This standardized interface allows Governance Body to be a plug-in replaceable component, for example to use either Proof of Authority or Delegated Proof of Stake implementations; or to change tokenomics mechanisms.
+Governance is divided into independent processes. The following sections define the interface between the platform and each process: the expectations on the process and the records it produces. This interface lets the Governance Body be replaced as a component, for example moving from Proof of Authority to Proof of Stake, without change to the consumers of its records.
 
-\section{Validator Assignment}
+\section{Validator Assignment}\label{sec:gov-validator-assignment}
 
-% note: there are more operational parameters which may need per-epoch management, so it may be more general than "validator assignment"
-The process produces change records (called Validator Assignment Records), which assign validators to specific partitions and shards, as shown in Table~\ref{ta:var}.
+The process produces \emph{Validator Assignment Records}\index{Validator Assignment Record}, which assign validators to the BFT Core or to specific partitions and shards, as shown in Table~\ref{ta:var}.
 
 \begin{table}[!htbp]
 	\begin{center}
@@ -100,33 +154,30 @@ The process produces change records (called Validator Assignment Records), which
 		\begin{tabular}{|p{0.5cm}|p{8cm}|p{1.7cm}|p{3.5cm}|}\hline
 			No & Field                      & Notation      & Type                        \\\hline\hline
 			1. & Network Identifier         & $\alpha$      & $\mathbb{A}$                \\\hline
-			1. & Partition Identifier       & $\beta$       & $\mathbb{P}$                \\\hline
-			2. & Shard Identifier           & $\sigma$      & $\bits{\le \mathcal{SH}.k}$ \\\hline
-			3. & Epoch Number               & $e$           & $\uint{64}$                 \\\hline
-			4. & Epoch Switching Condition  & $\varphi_e$   & $\mathbb{L}$               \\\hline
-			5. & Validator identifiers and stakes& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \} \opt$ \\\hline
-			6. & Quorum Size (Voting power) & $k_e$         & $\uint{16} \opt$                 \\\hline
-			7. & Hash of Previous Record    & $h_{e-1}$     & $\hashtype$                \\\hline
+			2. & Partition Identifier       & $\beta$       & $\mathbb{C}\opt$            \\\hline
+			3. & Shard Identifier           & $\sigma$      & $\bits{\le \mathcal{SH}.k}\opt$ \\\hline
+			4. & Epoch Number               & $e$           & $\uint{64}$                 \\\hline
+			5. & Epoch Switching Condition  & $\varphi_e$   & $\mathbb{L}$               \\\hline
+			6. & Validator identifiers and stakes& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \} \opt$ \\\hline
+			7. & Quorum Size (Voting power) & $k_e$         & $\uint{64} \opt$                 \\\hline
+			8. & Hash of Previous Record    & $h_{e-1}$     & $\hashtype$                \\\hline
 		\end{tabular}
 	\end{center}
 \end{table}
 
-The assignment of a particular validator is revoked by issuing a new record, which does not include the validator into the shard any more.
+Fields 2 and 3 are absent for a record addressing the BFT Core. The assignment of a particular validator is revoked by issuing a new record that no longer includes it.
 
-If a shard or entire partition stops working at the start of an epoch, the corresponding change record will have empty values for the validator identifiers and stakes as well as for the quorum size ($\{\nu, b_\nu\}_e = \bot \land k_e = \bot$). At all other times the values must not be empty.
+If a shard or partition stops operating at the start of an epoch, the corresponding record has empty validator and quorum fields ($\{\nu, b_\nu\}_e = \bot \land k_e = \bot$). At all other times these fields are present.
 
-The exact content of Epoch Switching Condition is left open to optimizations: it can be a suggested or mandatory time or round number, or an arbitrary predicate. For example, a Switching Condition may be a BFT Core round number range with soft enforcement: the responsible validators will not receive any fees for their work outside the expected epoch.
+The Epoch Switching Condition is a certified round number: $\varphi_e = (n_r \ge A_e)$ for the BFT Core, and a shard round number for a shard.
 
-Initially, the Epoch Switching Condition is a fixed shard's round number: $\varphi_e = (n_{\beta,\sigma} > \mathtt{constant})$
+Quorum size is a sum of stakes. For the BFT Core, $k_e > \tfrac{2}{3}\sum b_\nu$. For a shard, $k_e > \tfrac{1}{2}\sum b_\nu$, since a shard attests to a predicate that the BFT Core orders and counts, for which an honest majority suffices.
 
-Quorum Size is measured in number of validators or total amount of stake behind validator votes to reach consensus. For the BFT Core, $k > 2/3 \sum{b_v}$. For shards, $k > 1/2 \sum{b_v}$.
-
-Hash of Previous Record may be implemented inexplicitly if the underlying base partition provides hash linking of records.
-
+For the BFT Core under Proof of Stake, the record is the candidate of Sec.~\ref{sec:gov-election}, and the derivation of the Unicity Trust Base record from it is Sec.~\ref{sec:gov-trust-base}. For the enshrined EVM partition, the record is derived from the Unicity Trust Base of the same epoch (Sec.~\ref{sec:evm-validators}).
 
 \section{Aggregation Layer Partition Lifecycle Management}
 
-This process creates, modifies and deletes partitions. The output is Partition Update Record with System Description Records and the configuration of consensus layer, as illustrated by Table~\ref{ta:pcr}.
+This process creates, modifies and deletes partitions. The output is a Partition Update Record carrying the partition description and the configuration of the consensus layer, as illustrated by Table~\ref{ta:pcr}.
 
 \begin{table}[!htbp]
 	\begin{center}
@@ -134,10 +185,10 @@ This process creates, modifies and deletes partitions. The output is Partition U
 		\begin{tabular}{|p{0.6cm}|p{8cm}|p{1.7cm}|p{3.5cm}|}\hline
 			No & Field                 & Notation & Type \\\hline\hline
 			1. & Network Identifier    & $\alpha$ & $\mathbb{A}$       \\\hline
-			2. & Partition Identifier  & $\beta$  & $\mathbb{P}$      \\\hline
-			3. & Partition Description & $\mathcal{PD}[\beta]$ & $\mathbb{PD}$ \\\hline % includes sharding scheme
+			2. & Partition Identifier  & $\beta$  & $\mathbb{C}$      \\\hline
+			3. & Partition Description & $\mathcal{CD}[\beta]$ & $\mathbb{CD}$ \\\hline
 			4. & Operation: \{\textsc{create|change|destroy}\} & $op$   &  \\\hline
-			5. & Hash of Genesis       & $h_g$    &  $\hashtype$ (optional)\\\hline
+			5. & Hash of Genesis       & $h_g$    &  $\hashtype\opt$\\\hline
 			6. & Switching Condition   & $\varphi_e$ & $\mathbb{L}$   \\\hline
 			7. & Number of Nodes       & $k$      & $\uint{32}$       \\\hline
 			8. & Target Round Rate     & $\mathtt{t}$ & $\uint{32}$(ms)    \\\hline
@@ -147,11 +198,11 @@ This process creates, modifies and deletes partitions. The output is Partition U
 	\end{center}
 \end{table}
 
-The set of required fields depends on operation. Switching condition may be either aggregation shard or BFT Core round number, or aggregation shard epoch number switch.
+The set of required fields depends on the operation. The switching condition is a shard round number, a BFT Core round number, or a shard epoch number.
 
 \section{Shard Management}
 
-This process creates and updates Sharding Schemes for partitions. The switch to a new sharding scheme is executed at epoch change; see Table~\ref{ta:ssu}.
+This process creates and updates sharding schemes for partitions. The switch to a new sharding scheme is executed at an epoch change; see Table~\ref{ta:ssu}.
 
 \begin{table}[!htbp]
 	\begin{center}
@@ -159,7 +210,7 @@ This process creates and updates Sharding Schemes for partitions. The switch to 
 		\begin{tabular}{|p{0.5cm}|p{8cm}|p{1.7cm}|p{3.5cm}|}\hline
 			No & Field                      & Notation       & Type          \\\hline\hline
 			1. & Network Identifier         & $\alpha$       & $\mathbb{A}$  \\\hline
-			2. & Partition Identifier       & $\beta$        & $\mathbb{P}$  \\\hline
+			2. & Partition Identifier       & $\beta$        & $\mathbb{C}$  \\\hline
 			3. & Sharding Scheme            & $\mathcal{SH}$ & $\mathbb{SH}$ \\\hline
 			4. & Switching Epoch Number     & $e$            & $\uint{64}$   \\\hline
 			5. & Hash of previous record    & $h_{e-1}$      & $\hashtype$  \\\hline
@@ -167,25 +218,23 @@ This process creates and updates Sharding Schemes for partitions. The switch to 
 	\end{center}
 \end{table}
 
-The Input data for shard management process is collected by the BFT Core. It maintains a rolling statistics record for every shard for the ongoing shard epoch; and keeps the aggregates of the previous epoch. The rolling amount is modified based on reported measurements in UC Requests, as sent by the aggregation layer nodes.
-
-Each shard is responsible for fetching the record certifying the previous epoch's aggregate statistics record, and submitting it as a transaction to the Governance Body. The aggregate fee record is certified by any UC of the following epoch.
+The input data for shard management is collected by the BFT Core. It maintains a rolling statistical record for every shard for the ongoing shard epoch and keeps the aggregates of the previous epoch (Sec.~\ref{statistical-record}). Each shard is responsible for fetching the record certifying the previous epoch's aggregate and submitting it as a transaction to the Governance Body.
 
 \subsection{Shard Split}
 
 If a sharding scheme update replaces a shard $\sigma$ by child shards $\sigma\|0$ and $\sigma\|1$, then the change is executed at the epoch boundary using the last certified state of $\sigma$ as the split source.
 
-The orchestration of shard split is executed as follows:
+The orchestration of a shard split is executed as follows:
 \begin{enumerate}
 	\item Governance publishes the new sharding scheme and validator assignments for the child shards for epoch $e+1$.
 	\item During epoch $e$, the validators of shard $\sigma$ continue normal operation and finalize the last round of $\sigma$.
-	\item At the epoch switch, the validators joining $\sigma\|0$ and $\sigma\|1$ obtain the last certified state of $\sigma$. Majority of the validators after split should be pre-existing, these are already pre-synced and known to be able to execute.
+	\item At the epoch switch, the validators joining $\sigma\|0$ and $\sigma\|1$ obtain the last certified state of $\sigma$. A majority of the validators after the split should be pre-existing; these are already synchronized and known to be able to execute.
 	\item Each joining validator creates a local copy of the full RSMT state of $\sigma$ in memory or on disk.
 	\item Each validator computes the child shard states by running the split procedure from Section~\ref{sec:rsmt-shard-split} against the synchronized state.
 	\item The child shards start epoch $e+1$ from the derived roots $h_{\sigma\|0}$ and $h_{\sigma\|1}$ and accept only requests whose state identifiers map to the respective child shard under the new sharding scheme.
 	\item Removal of branches and leaves that do not belong to the local child shard may be performed asynchronously after the child shard is already in service.
 \end{enumerate}
 
-This approach allows existing in-sync validators to reuse the already materialized tree topology. The split can be executed by local replication first and garbage collection later, instead of requiring an immediate  computation of the minimal child tree before the epoch can advance.
+This approach allows existing in-sync validators to reuse the already materialized tree topology. The split can be executed by local replication first and garbage collection later, instead of requiring an immediate computation of the minimal child tree before the epoch can advance.
 
 From the viewpoint of availability, the old shard validators are expected to keep serving the certified pre-split state briefly after the epoch switch so that joining validators can synchronize. After the child shards have demonstrated successful operation, obsolete local data of the parent shard can be deleted according to the operator's retention policy.
