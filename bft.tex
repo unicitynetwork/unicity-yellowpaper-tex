@@ -1335,6 +1335,9 @@ Adding and removing of validators may incur changes in the respective quorum siz
 
 \section{BFT Core Epoch Change}\label{sec:bft-epoch-change}
 
+For an enshrined governance deployment, the committed handoff of Sec.~\ref{sec:gov-trust-base} refines the generic procedure below. A candidate supplies election output and an earliest activation bound. Its actual activation, frozen state summary and next governance-shard assignment are agreed by root consensus. Configuration API delivery or local round passage cannot independently activate it. Old and new assignments cannot both authorize an extension after the handoff boundary.
+
+
 In order to facilitate a dynamic, responsive BFT Core, it is necessary to adjust its parameters on the fly. In particular, it is necessary to add new validators and retire some existing ones to maintain a healthy validator set, due to changing requirements and operating conditions.
 
 The configuration can be changed once per epoch. The source information comes from an Governance Process whose output is change records called Validator Assignment Records.
@@ -1375,6 +1378,9 @@ Validators must not execute invalid change records and approve proposals with in
 
 
 \section{Shard Epoch Change}
+
+For the enshrined EVM shard, the root handoff records the last certified execution parent and drains or cancels outstanding old-assignment proposals before authorizing a successor. The EVM imports this acknowledgement before its next user transactions (Sec.~\ref{sec:evm-validators}). This does not synchronize ordinary root and shard rounds or change unrelated aggregator assignments.
+
 
 Shard Epoch Change is triggered by the BFT Core, by incrementing the Epoch number field in Technical Record, returned with a UC.
 
@@ -1720,6 +1726,9 @@ The Unicity Trust Base Record is defined by Table~\ref{ta:t-drc}.
 Fields 1, 2, 4 and 5 are copied from the referenced Governance Record. Under Proof of Authority governance (Sec.~\ref{sec:gov-poa}) every stake is $1$. Under Proof of Stake governance the stakes are the bonded amounts of the epoch's validators as elected by the Governance Body (Sec.~\ref{sec:gov-election}), and the record is derived from the certified candidate as in Sec.~\ref{sec:gov-trust-base}.
 
 Unicity Trust Base is a chain of records defined by Table~\ref{ta:t-drc}.
+
+In the PoS-capable version, the member field of Table~\ref{ta:t-drc} includes each signing key and accountable staking identity as well as node identifier and effective weight; it is not a legacy identifier/weight pair with an unauthenticated key lookup. The PoS-capable protocol version must distinguish canonical trust-base body identity from its endorsement witnesses (Appendix~\ref{app:gov-trust-base}), bind complete signing-key records, and use checked effective-weight arithmetic throughout. Root QC and timeout-certificate formation and verification sum unique signer weights. The timeout amplification threshold is weight greater than the configured Byzantine weight bound. Shard attestation and impossibility checks use the weights of that shard's assignment. Legacy unit-weight networks retain their versioned rules; changing a stake validation constraint alone does not enable PoS.
+
 
 Unicity Seal is a record signed by the validator set of the respective epoch as defined in \ref{ch:m-rc}, with an additional requirement of using the required multi-party signature scheme.
 

@@ -613,11 +613,11 @@ The vault verifies the proof, checks $h_\mathsf{cfg}$ and that $h_\mathcal{T}$ i
 
 \subsection{Enshrined Settlement Chain}\label{sec:bridge-enshrined}
 
-When the settlement chain $\chi$ is an enshrined EVM partition of the same network (Chapter~\ref{ch:evm}), then there are following simplifications.
+When the settlement chain is an enshrined EVM partition of the same network (Chapter~\ref{ch:evm}), a lock is authenticated by a Unicity Certificate and an account/storage proof. There is no external-chain confirmation wait or independently trusted bridge operator. Recipients still authenticate the root history from their checkpoint and require available proof data.
 
-No wait for external finality. A lock recorded in the partition's state is final once the round containing it is certified, since a certified block cannot be reorganised. The oracle $\Call{LockFinal}{}$ is realized by verifying a Unicity Certificate of the partition against $\mathcal{T}$ together with a state proof of the lock record under the certified state root $UC.\mathcal{IR}.h$. Both are present in the backing reason, so it is self-contained, and every recipient verifies it against their existing trust base.
+The immutable mint reason references the lock; a separately carried witness may be refreshed under a recent certified EVM state without changing the token. The vault reads its trust-base context from the mandatory system feed. Direct and succinct redemption implement the same admitted relation, subject to different resource limits. The initial enshrined type restricts operations as specified in Appendix~\ref{app:bridging-enshrined}; no unsupported split or history may be admitted on a promise of a future verifier.
 
-The vault holds $\mathcal{T}$ in its contract state (Sec.~\ref{sec:evm-seal-feed}) and verifies certificates natively (Sec.~\ref{sec:evm-builtins}). The allow-list of trust base hashes is replaced by the recorded trust base bounded by the weak-subjectivity window, and the return relation may be evaluated by the vault directly, one burn at a time under a verification budget, with the succinct proof retained for token histories that exceed it. Solvency, replay-freeness and authenticity hold as in Sec.~\ref{sec:bridge-security}, and custody preserves $\mathsf{Supply}$ (Sec.~\ref{sec:evm-native-currency}).
+Native custody, outstanding backing and unpaid withdrawal credits are accounted separately. Neither WUCT nor the Execution-layer claim adds native supply. Appendix~\ref{app:bridging-enshrined} specifies the proof hierarchy, checkpoint handling and liability equations.
 
 The full data structures, the proving relation, the settlement procedure, and the batched proving mechanism are in Appendix~\ref{app:bridging}.
 

@@ -170,9 +170,13 @@ The relation MUST derive $\mathsf{sid}_\mathsf{b}$ and $\txhash_\mathsf{b}$ from
 
 \section{Shared Anchor for Inclusion Checking}\label{app:bridging-anchor}
 
-Because the SMT is add-only, a single recent certificate suffices for proof validation. Fix an \emph{anchor certificate} $UC^*$ and its root $h^* = UC^*.IR.h$. For each certified transaction needed from a token, with leaf $L = (\mathsf{sid},H(\txhash,\tau))$, an \emph{anchored inclusion proof} is an RSMT inclusion certificate $C^\mathsf{inc}$ for $L$ against $h^*$. The relation verifies $UC^*$ once via $\mathsf{VerifyUnicityCert}$ (Sec.~\ref{VerifyUnicityCert}) and each $L$ by $\mathsf{VerifyMember}(h^*,L,C^\mathsf{inc})$---the inclusion check of Sec.~\ref{VerifyInclusionProof} with the shared root $h^*$ substituted for the per-proof one. This replaces $m$ Unicity Certificate verifications by one certificate plus $m$ hash-path checks.
+Because aggregation state is add-only within its authenticated shard lineage, historical leaves can be proved under recent state. The general anchor is a root seal $C^*$ and its Unicity Tree root $r^*$. An anchor bundle supplies the certified input/configuration records for each required partition and shard, with their paths through the shard tree and Unicity Tree to $r^*$. The seal's unique weighted signatures are verified once. Each transaction leaf is then checked under its authenticated shard state root, not directly under the Unicity Tree root.
 
-Anchored verification carries each transaction's request timeout and request-validation reference time and applies the ordinary transaction-verification relation.
+Write $h^*$ for this authenticated anchor context and $\mathsf{VerifyAnchoredLeaf}(h^*,L,\pi)$ for the complete check: the proof binds network, partition, shard, configuration, routing key, state root and leaf. The one-shard case is the earlier $\mathsf{VerifyMember}(UC^*.IR.h,L,\pi)$ specialization. A multi-shard history or recursive source history supplies all required shard paths; their number grows with the touched shards, even when seal verification is shared.
+
+The proof service must retain or reconstruct the selected anchor and the shard-lineage proofs after splits. Partition retirement or state pruning cannot discard a leaf still required by an admitted token type without an authenticated successor proof path and available data. A client does not assume every transition resides under one shard's root.
+
+Anchored verification carries each transaction's request timeout and authenticated request-validation reference time and applies the ordinary transaction-verification relation. Any predicate that depends on historical context must receive authenticated original context; rebasing inclusion is not permission to replace that context with the anchor's newer time.
 
 \section{Public Statement and Public Calldata}\label{app:bridging-public}
 
@@ -191,7 +195,7 @@ The nullifier $\eta$ is included in the leaf, and emitted on settlement, so any 
 
 \section{Batch Proving Relation}\label{app:bridging-relation}
 
-Algorithm~\ref{alg:bridge-relation} defines $\mathfrak{R}$: the relation holds iff every check passes. The witness $\mathsf{w}$ comprises the bridge configuration $\mathcal{C}$, the trust base $\mathcal{T}$, the anchor certificate $UC^*$, and for each burn $i$: the source token $\mathcal{L}_i$, its anchored inclusion proofs, the lock record(s) backing its genesis, and the accumulator non-membership witness $w_i$. The first check binds the private configuration to the public statement by recomputing $h_\mathsf{cfg}$ exactly as in Sec.~\ref{app:bridging-config}; $\mathcal{C}$ is then safe to use for all per-burn checks. $\Call{VerifyToken}{}$ (Sec.~\ref{sec:token-verification}) is invoked in \emph{anchored} mode: wherever it would verify a certified transaction's own Unicity Certificate, it instead verifies an anchored inclusion proof against $h^*$ (Sec.~\ref{app:bridging-anchor}); its recursive split-reason checks (Sec.~\ref{sec:split-verification}) are unchanged and supply value conservation. The anchored mode accepts only time-independent predicate checks, as noted in Sec.~\ref{app:bridging-anchor}. The genesis backing verifier is \emph{structural}: it checks the binding to the lock record and exports the lock reference as a public obligation, leaving the existence of the lock to the vault's recorded digest (Sec.~\ref{app:bridging-in-security}). The external finality of the lock was already established at mint time by the bridge-in verifier (Sec.~\ref{app:bridging-backing}), so it need not be re-checked inside the proof.
+Algorithm~\ref{alg:bridge-relation} defines $\mathfrak{R}$: the relation holds iff every check passes. The witness $\mathsf{w}$ comprises the bridge configuration $\mathcal{C}$, the trust base $\mathcal{T}$, the anchor bundle $UC^*$, and for each burn $i$: the source token $\mathcal{L}_i$, its anchored inclusion proofs, the lock record(s) backing its genesis, and the accumulator non-membership witness $w_i$. The first check binds the private configuration to the public statement by recomputing $h_\mathsf{cfg}$ exactly as in Sec.~\ref{app:bridging-config}; $\mathcal{C}$ is then safe to use for all per-burn checks. $\Call{VerifyToken}{}$ (Sec.~\ref{sec:token-verification}) is invoked in \emph{anchored} mode: wherever it would verify a certified transaction's own Unicity Certificate, it instead verifies an anchored inclusion proof using $h^*$ (Sec.~\ref{app:bridging-anchor}); its recursive split-reason checks (Sec.~\ref{sec:split-verification}) are unchanged and supply value conservation. Anchored mode preserves authenticated historical predicate context as required by Sec.~\ref{app:bridging-anchor}. The genesis backing verifier is \emph{structural}: it checks the binding to the lock record and exports the lock reference as a public obligation, leaving the existence of the lock to the vault's recorded digest (Sec.~\ref{app:bridging-in-security}). The external finality of the lock was already established at mint time by the bridge-in verifier (Sec.~\ref{app:bridging-backing}), so it need not be re-checked inside the proof.
 
 \begin{algorithm}[!htbp]
 \caption{Batch Return Relation $\mathfrak{R}(\mathsf{x},\mathsf{w})$}\label{alg:bridge-relation}
@@ -201,7 +205,7 @@ Algorithm~\ref{alg:bridge-relation} defines $\mathfrak{R}$: the relation holds i
   \State ensure($H_\mathsf{cfg}(\mathcal{C}) = \mathsf{x}.h_\mathsf{cfg}$)
   \State $(\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid},d_\mathsf{lock},d_\mathsf{nul},t_\mathsf{reason}) \gets \mathcal{C}$
   \State ensure($H(\mathcal{T}) = \mathsf{x}.h_\mathcal{T}$)
-  \State ensure($\mathsf{VerifyUnicityCert}(UC^*,\mathcal{T}) = 1$);\quad $h^* \gets UC^*.IR.h$
+  \State ensure($\mathsf{VerifyAnchorBundle}(UC^*,\mathcal{T}) = 1$);\quad $h^* \gets \mathsf{Context}(UC^*)$
   \State $A \gets \mathsf{x}.A_\mathsf{old}$;\quad $V \gets 0$;\quad $\mathsf{leaves} \gets \langle\rangle$;\quad $\mathsf{lref} \gets \langle\rangle$
   \For{$i \gets 1 \ldots \mathsf{x}.B$}
     \State \textbf{Finality:} ensure($\Call{VerifyToken}{\mathcal{L}_i,\mathcal{T}} = 1$ in anchored mode against $h^*$)
@@ -210,7 +214,7 @@ Algorithm~\ref{alg:bridge-relation} defines $\mathfrak{R}$: the relation holds i
     \State $(\predi_{\mathsf{b},i},h_{\mathsf{b},i}) \gets$ state spent by $T_{\mathsf{b},i}$ in $\mathcal{L}_i$
     \State ensure($T_{\mathsf{b},i}.\sthash = h_{\mathsf{b},i}$)
     \State $\mathsf{sid}_{\mathsf{b},i} \gets H(\predi_{\mathsf{b},i},\;T_{\mathsf{b},i}.\sthash)$;\quad $\txhash_{\mathsf{b},i} \gets H(T_{\mathsf{b},i}.D,\tau_{Q,\mathsf{b},i})$
-    \State ensure($\tau_{\mathsf{b},i}<\tau_{Q,\mathsf{b},i}$ and $\pi_{\mathsf{b},i}$ proves $(\mathsf{sid}_{\mathsf{b},i},H(\txhash_{\mathsf{b},i},\tau_{\mathsf{b},i}))$ under $h^*$)
+    \State ensure($\tau_{\mathsf{b},i}<\tau_{Q,\mathsf{b},i}$ and $\mathsf{VerifyAnchoredLeaf}(h^*,(\mathsf{sid}_{\mathsf{b},i},H(\txhash_{\mathsf{b},i},\tau_{\mathsf{b},i})),\pi_{\mathsf{b},i})=1$)
     \State $\mathcal{R}_i \gets \Call{DecodeReason}{T_{\mathsf{b},i}.D.\auxd'}$ such that $T_{\mathsf{b},i}.D.\predi' = \predi_\mathsf{burn}(H(T_{\mathsf{b},i}.D.\auxd'))$
     \State \textbf{Destination:} ensure($\mathcal{R}_i.(\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid}) = (\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid})$)
     \State \textbf{Value:} $v_i \gets$ value of $D_{\mathsf{mint},i}.\auxd'$ for $\mathsf{aid}$ via $\Call{Assets}{D_{\mathsf{mint},i}.\mathsf{ty},D_{\mathsf{mint},i}.\auxd'}$
@@ -306,81 +310,73 @@ This rigidity is the direct consequence of $\mathsf{vk}$ being immutable, which 
 
 \section{Enshrined Settlement Chain}\label{app:bridging-enshrined}
 
-This section instantiates the bridge for a settlement chain that is an enshrined EVM partition of the same network (Sec.~\ref{sec:bridge-enshrined}). Every structure of the preceding sections is retained; what changes is the realization of $\Call{LockFinal}{}$, the source of $\mathcal{T}$ in the vault, and the admissible settlement paths.
+The enshrined bridge uses the same root authority for EVM custody and Execution-layer unicity. It replaces the external-chain finality oracle with certified EVM state and preserves the configuration, amount and replay bindings of the return relation. Certification is final under the active root/paired-execution assumptions; it does not remove checkpoint or data-availability requirements.
 
-\subsection{Configuration}
+\subsection{Configuration and Initial Profile}
 
-The chain identifier $\chi$ is that of the partition (Appendix~\ref{app:evm-config}). The asset address $a_\mathsf{A}$ is the wrapped UCT contract, or the zero address denoting native balance; either way custody is a native balance of the vault. The remaining fields of $\mathcal{C}$ and the derivation of $h_\mathsf{cfg}$ are unchanged.
+The configuration binds the full network, EVM partition/shard and genesis/execution identity in addition to $\chi$, vault, asset and token type. The initial vault holds native UCT only, with $a_\mathsf{A}$ the zero address. WUCT is a separate composability wrapper. A later WUCT custody path must explicitly unwrap or account ERC-20 custody; it cannot call an ERC-20 balance native custody.
+
+The initial enshrined token type permits whole-token transfers and burns, but no split, merge or arbitrary mint-reason extension. Its type verifier, all SDKs and both redemption relations enforce that restriction. The single-source-lock return algorithm above applies to this profile. Supporting splits later requires a versioned type/relation that follows recursive provenance to original locks and compares a descendant's conserved value with its share of backing, not with the full original lock amount. It is not enabled merely by importing a generic split verifier.
+
+A public bridge must redeem every history admitted by its token type. Direct verification has finite resource limits; the succinct fallback is therefore required before public launch of a type with unbounded transfer histories. A direct-only deployment remains a private test deployment. The proving relation and verifier key, type restrictions, decoder and verification semantics are pinned by the deployment configuration.
 
 \subsection{State Proof}
 
-Let $\mathsf{VerifyStateProof}(h, a, \kappa, v, \pi_\mathsf{s}) \in \bool$ denote the execution environment's authenticated key-value proof: it holds iff, under the state root $h$, the storage of account $a$ maps key $\kappa$ to value $v$, as witnessed by $\pi_\mathsf{s}$. For the EVM this is the Merkle-Patricia account and storage proof. The primitive is fixed by the execution environment and treated as a black box here.
+Let $\mathsf{VerifyStateProof}(h,a,\kappa,v,\pi_\mathsf{s})$ verify an EVM account and storage Merkle-Patricia proof under state root $h$. Account, key and value encodings, empty storage and non-membership are checked canonically. Ethereum proofs use their native Keccak/RLP rules; bridge digests use $H$ as specified below.
 
-The vault stores the lock digest of nonce $n$ (Sec.~\ref{app:bridging-lock-op}) in its storage at key $\kappa(n) = H(\mathsf{LOCK\_DOMAIN}, n)$, so that a lock is provable by one state proof against $UC.\mathcal{IR}.h$ and no block header, receipt trie or event log is involved.
+A Solidity mapping at slot $p_\mathsf{lock}$ stores each nonce's digest. Its logical storage key is
+\[
+ \kappa(n)=\mathsf{Keccak256}(\mathsf{ABI}_{32}(n)\mathbin\Vert
+                                      \mathsf{ABI}_{32}(p_\mathsf{lock})).
+\]
+The storage trie then applies Ethereum's hashed-key rule to this logical key. This layout is a consumed interface. Lock digests remain provable after redemption and cannot be deleted to reclaim storage.
 
 \subsection{Enshrined Backing Reason}
 
-The genesis mint reason of a token backed by an enshrined lock is a CBOR array under $\mathsf{ENSHRINED\_TAG}$:
+The immutable mint reason under tag $\mathsf{ENSHRINED\_TAG}$ is the CBOR array $(1,\chi,a_\mathsf{V},a_\mathsf{A},n)$. A separate attached backing witness contains a recent EVM UC and the account/storage proof of $\mathsf{lockDigest}[n]$. Witness replacement does not change the reason, token identifier, signed transaction or certified history.
 
-\begin{longtable}{clp{8.4cm}}
-\textbf{Index} & \textbf{Field} & \textbf{Description} \\
-\hline
-\endhead
-0 & $\mathsf{ver}$ & version, $=1$ \\
-1 & $\chi$ & chain identifier of the enshrined partition \\
-2 & $a_\mathsf{V}$ & vault address \\
-3 & $a_\mathsf{A}$ & asset address \\
-4 & $n$ & lock nonce \\
-5 & $\pi_\mathsf{s}$ & state proof of $\mathsf{lockDigest}[n]$ under $UC.\mathcal{IR}.h$ \\
-6 & $UC$ & Unicity Certificate of the partition certifying $\mathcal{IR}.h$ \\
-\end{longtable}
-
-Fields 0 to 4 are those of the external backing reason (Sec.~\ref{app:bridging-backing-reason}). Fields 5 and 6 carry the evidence that the external variant delegates to $\Call{LockFinal}{}$.
+Every recipient verifies the witness against its authenticated current root history and the pinned chain configuration. A recent proof of the permanent digest refreshes historical backing without changing token identity. Alternatively, an old proof must be authenticated through the checkpoint/ancestry path of Appendix~\ref{app:evm-proof-export}. An old certificate signed by retired keys alone is insufficient. The bundle is self-contained for offline verification once the recipient has a sufficiently recent trusted checkpoint; assembling a fresh bundle may require a proof service.
 
 \subsection{Verification}
-
-Algorithm~\ref{alg:bridge-backing-enshrined} replaces Algorithm~\ref{alg:bridge-backing} for $\mathsf{ENSHRINED\_TAG}$. It requires no external query and no finality wait: a certified round of the partition cannot be reorganised.
 
 \begin{algorithm}[!htbp]
 \caption{Enshrined Backing Mint-Reason Verification}\label{alg:bridge-backing-enshrined}
 \begin{algorithmic}[0]
-\Function{VerifyEnshrinedBackingReason}{$D_\mathsf{mint},\mathcal{T},\mathcal{C}$}
-  \State $(\mathsf{ver},\chi',a'_\mathsf{V},a'_\mathsf{A},n,\pi_\mathsf{s},UC) \gets \Call{DecodeEnshrinedReason}{D_\mathsf{mint}.\mathsf{reason}}$
-  \State ensure($\mathsf{ver} = 1$)
-  \State ensure($(\chi',a'_\mathsf{V},a'_\mathsf{A}) = (\mathcal{C}.\chi,\mathcal{C}.a_\mathsf{V},\mathcal{C}.a_\mathsf{A})$)
-  \State ensure($D_\mathsf{mint}.\mathsf{ty} = \mathcal{C}.\mathsf{ty}$ \textbf{and} $D_\mathsf{mint}.\alpha = \mathcal{T}.\alpha$)
-  \State ensure($\mathsf{VerifyUnicityCert}(UC, \mathcal{T}) = 1$ \textbf{and} $UC$ certifies the partition of $\chi'$) \Comment{Sec.~\ref{se:unicity-tree-certificate}}
-  \State $h \gets UC.\mathcal{IR}.h$
-  \State $\mathsf{id} \gets H(D_\mathsf{mint}.\mathsf{salt},D_\mathsf{mint}.\alpha)$;\quad $h_\mathsf{rcpt} \gets H(\mathsf{CBOR}(D_\mathsf{mint}.\predi'))$
-  \State $v_g \gets$ value of $D_\mathsf{mint}.\auxd'$ for $\mathcal{C}.\mathsf{aid}$ via $\Call{Assets}{D_\mathsf{mint}.\mathsf{ty},D_\mathsf{mint}.\auxd'}$
-  \State $\mathcal{K} \gets (a'_\mathsf{A},\mathcal{C}.\mathsf{ty},\mathcal{C}.\mathsf{aid},v_g,\mathsf{id},h_\mathsf{rcpt})$
-  \State $d \gets H(\mathsf{LOCK\_DOMAIN},\chi',a'_\mathsf{V},n,\mathcal{K})$
-  \State ensure($\mathsf{VerifyStateProof}(h,a'_\mathsf{V},\kappa(n),d,\pi_\mathsf{s}) = 1$) \Comment{lock exists with these fields}
-  \State \Return $1$
+\Function{VerifyEnshrinedBackingReason}{$D_\mathsf{mint},\mathcal{T},\mathcal{C},w_\mathsf{lock}$}
+ \State $(\mathsf{ver},\chi',a'_\mathsf{V},a'_\mathsf{A},n)\gets\Call{DecodeEnshrinedReason}{D_\mathsf{mint}.\mathsf{reason}}$
+ \State ensure($\mathsf{ver}=1$ and $(\chi',a'_\mathsf{V},a'_\mathsf{A})=(\mathcal{C}.\chi,\mathcal{C}.a_\mathsf{V},\mathcal{C}.a_\mathsf{A})$)
+ \State ensure($D_\mathsf{mint}.\mathsf{ty}=\mathcal{C}.\mathsf{ty}$ and $D_\mathsf{mint}.\alpha=\mathcal{T}.\alpha$)
+ \State $(h,\pi_\mathsf{s})\gets\Call{AuthenticateEVMState}{w_\mathsf{lock},\mathcal{T},\mathcal{C}}$
+ \State $\mathsf{id}\gets H(D_\mathsf{mint}.\mathsf{salt},D_\mathsf{mint}.\alpha)$
+ \State $h_\mathsf{rcpt}\gets H(\mathsf{CBOR}(D_\mathsf{mint}.\predi'))$
+ \State $v_g\gets$ value for $\mathcal{C}.\mathsf{aid}$ in $\Call{Assets}{D_\mathsf{mint}.\mathsf{ty},D_\mathsf{mint}.\auxd'}$
+ \State $\mathcal{K}\gets(a'_\mathsf{A},\mathcal{C}.\mathsf{ty},\mathcal{C}.\mathsf{aid},v_g,\mathsf{id},h_\mathsf{rcpt})$
+ \State $d\gets H(\mathsf{LOCK\_DOMAIN},\chi',a'_\mathsf{V},n,\mathcal{K})$
+ \State ensure($\mathsf{VerifyStateProof}(h,a'_\mathsf{V},\kappa(n),d,\pi_\mathsf{s})=1$)
+ \State \Return $1$
 \EndFunction
 \end{algorithmic}
 \end{algorithm}
 
-The lock record $\mathcal{K}$ is reconstructed from the genesis and the configuration rather than read from the chain, so the state proof simultaneously establishes existence of the lock and equality of its identifier, recipient commitment and amount with the genesis. The security properties of Sec.~\ref{app:bridging-in-security} hold with ``final on $\chi$'' read as ``certified by the BFT Core''.
+$\mathsf{AuthenticateEVMState}$ verifies the complete certificate and full chain/configuration binding, then applies recent-checkpoint or historical-ancestry authentication. It returns the state root whose storage is proved. It makes no external query during verification. Mint backing witnesses and aggregator leaf anchors are different proofs, even when both rely on the same root authority.
 
 \subsection{Settlement}
 
-The vault holds $\mathcal{T}$ through the seal feed (Sec.~\ref{sec:evm-seal-feed}) and accepts a certificate iff its epoch is among the $E_\mathsf{tb}$ most recent recorded trust base records; $\mathsf{trustBaseAllowed}$ of Algorithm~\ref{alg:bridge-settle} is this set. The anchor certificate $UC^*$ of the relation is verified by the built-in $\mathsf{VerifyUnicityCert}$ (Appendix~\ref{app:evm-builtins}), at native cost.
+The vault obtains trust-base bodies only from authenticated registry state. Live anchors must pass the round age, epoch-interval and future-round checks of Sec.~\ref{sec:gov-invariants}. A stale anchor must be refreshed and a not-yet-imported future anchor retried after root progress; carrying a signature does not remove these conditions. A multi-shard return bundle verifies one shared seal and all required shard paths (Sec.~\ref{app:bridging-anchor}).
 
-Two settlement paths are admitted and MUST accept exactly the same inputs:
-\begin{description}
-  \item[Succinct] Algorithm~\ref{alg:bridge-settle}, unchanged.
-  \item[Direct] For $B = 1$, the vault evaluates $\mathfrak{R}$ (Algorithm~\ref{alg:bridge-relation}) itself, with $\Call{VerifyToken}{}$ run in anchored mode by the vault and inclusion checks by the built-in $\mathsf{VerifyInclusion}$. Evaluation is metered by a step budget fixed by governance (Appendix~\ref{app:gov-params}); a token whose verification exceeds the budget is rejected with a distinguishable error and MUST be settled by the succinct path. The submitter bears the cost of a rejected evaluation.
-\end{description}
-Batch atomicity (Sec.~\ref{app:bridging-settlement}) is a property of the succinct path only; direct settlements are independent transactions. Releases credit a withdrawable balance rather than transferring, so a recipient that rejects receipt affects no other release.
+Direct and succinct paths implement the same semantic redemption relation on their common admitted token profile. They have different witness formats, budgets and batching limits. Direct verification is atomic and metered; an over-budget history uses the succinct path. The succinct verifier must bind the same network/configuration, live trust-base context, nullifier transition, lock references and release leaves. The vault's permanent lock mapping discharges structural backing obligations during redemption, so redemption does not need to reverify an aged mint witness.
 
-\subsection{Properties}
+Releases first consume the nullifier and credit a withdrawable balance, with reentrancy-safe claims. The enshrined interpretation of Algorithm~\ref{alg:bridge-settle} replaces its transfers with these credits and uses certified root rounds for the optional relayer-fee deadline. A direct or succinct failure changes neither nullifiers nor credits. Concurrent proofs against an old nullifier root require rebasing; services cannot promise absence of retries.
 
-\begin{description}
-  \item[No external assumption.] Both directions are verified under $\mathcal{T}$ alone. The bridge introduces no assumption beyond the BFT Core's own, since the partition's validators are the BFT Core validators (Sec.~\ref{sec:evm-validators}).
-  \item[No finality wait.] The bridge-in wait of Sec.~\ref{sec:bridge-in} is absent, and the first recipient after the locker needs no oracle of its own.
-  \item[Custody preserves supply.] Locked value is native balance of the vault; $\sum$ (circulating tokens of type $\mathsf{ty}$ on the Execution Layer) $\le$ vault balance by the solvency argument of Sec.~\ref{app:bridging-security}, and both sides are readable in one query each.
-\end{description}
+\subsection{Custody Accounting}
+
+Let $L$ be cumulative locked native value, $D$ cumulative redemption value already credited after verified burns, and $P$ cumulative value actually paid to claimants, including relayer shares. Define outstanding backing $O=L-D$ and unpaid credits $C=D-P$. Then
+\[
+ \mathsf{vaultBalance}=O+C+X=L-P+X,\qquad 0\le P\le D\le L,
+\]
+where $X$ accounts for unexpected incoming value separately. Neither credits nor $X$ create a new mint entitlement. The Execution-layer circulating supply is at most $O$, allowing locks not yet minted and burns not yet redeemed. It is not generally equal to vault balance and is not automatically observable by one global query in a peer-to-peer execution system.
+
+The invariants are checked over local ledgers and complete controlled histories in tests. Public monitoring reports known liabilities and coverage of off-chain observations rather than claiming exhaustive circulating-supply measurement. One-way launch is not a public bridge milestone; both mint backing and redemption must work.
 
 \section{Shared Parameters}\label{app:bridging-params}
 

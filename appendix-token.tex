@@ -278,6 +278,12 @@ All standard predicates that verify digital signatures ($\predi_\mathsf{sig}$, $
 \end{itemize}
 
 
+\section{Mint-Reason Dispatch}\label{app:mint-reason-dispatch}
+
+Mint reasons are dispatched by CBOR semantic tag under the token type's pinned issuance policy. Tag \texttt{39044} denotes the split reason below; \texttt{39047} denotes external-chain backing; \texttt{39049} denotes enshrined backing (Appendix~\ref{app:bridging-enshrined}). Tag \texttt{39048} is a return reason, not an alternative mint authorization. An unknown tag, unsupported version or reason forbidden by the token type is rejected even if another registered verifier recognizes it.
+
+For enshrined backing, the immutable reason is the lock-reference array. Its refreshable UC and EVM state proof are supplied in the token verification context, not in the signed mint bytes or token identifier. A recipient requires a complete authenticated witness but may replace that witness without changing the certified token. The initial enshrined type forbids split and merge reasons; generic split support does not override that policy.
+
 \section{Split Proof Encoding}\label{app:split-proof-encoding}
 
 This section specifies the split mint reason described in Sec.~\ref{sec:token-splitting}. The split manifest and mint reason are identified by their distinct CBOR semantic tags.
