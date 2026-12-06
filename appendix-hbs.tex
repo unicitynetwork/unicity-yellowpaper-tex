@@ -1,0 +1,45 @@
+\chapter{Hash-Based Signatures}\label{app:hbs}
+
+This appendix fixes the notation and the parameters of the hash-based signature schemes used by the deferred-reveal predicate (Sec.~\ref{sec:dr-predicate}) and by the hash-based version of the Unicity Seal (Sec.~\ref{sec:hb-seal}). The schemes are those of the cited standards. Their security rests on the hash function alone, which is SHA-256 throughout.
+
+\section{One-Time Signatures}\label{app:hbs-ots}
+
+\index{one-time signature}\index{OTS}
+A \emph{one-time signature scheme} is a triple $\mathsf{OTS} = (\mathsf{Gen}, \mathsf{Sign}, \mathsf{Ver})$ with
+\[
+(\mathsf{sk}, \mathsf{pk}) \gets \mathsf{Gen}(s), \qquad
+\sigma \gets \mathsf{Sign}(\mathsf{sk}, m), \qquad
+\mathsf{Ver}(\mathsf{pk}, m, \sigma) \in \bool ,
+\]
+where $s$ is a secret seed. The scheme is existentially unforgeable under the condition that at most one message is signed under a key. Signatures on two distinct messages under one key may allow forgeries on further messages.
+
+The instantiation is LM-OTS\footnote{IETF RFC~8554, \emph{Leighton-Micali Hash-Based Signatures}; parameter sets with 192-bit hashes in RFC~9858; both approved in NIST SP~800-208.} with hash length $n$ bytes and Winternitz parameter $w$ bits. A message digest of $n$ bytes is written as $u = \lceil 8n/w \rceil$ digits $a_0,\ldots,a_{u-1} \in \{0,\ldots,2^w-1\}$, followed by $v$ checksum digits; $p = u + v$. With a chain function $f$, the secret key is $(x_0,\ldots,x_{p-1})$, the public key is the hash of the chain ends $f^{2^w-1}(x_i)$, and the signature is $(C, f^{a_0}(x_0), \ldots, f^{a_{p-1}}(x_{p-1}))$ with a randomizer $C$. Verification completes the chains and compares the hash of the chain ends with the public key. One application of $f$ is one SHA-256 compression.
+
+\section{Stateful Signatures}\label{app:hbs-lms}
+
+\index{LMS}
+$\mathsf{LMS} = (\mathsf{Gen}, \mathsf{Sign}, \mathsf{Ver})$ combines $2^h$ key pairs of $\mathsf{OTS}$ under one public key, the root of a Merkle tree over the one-time public keys:
+\[
+(\mathsf{sk}, \mathsf{pk}) \gets \mathsf{Gen}(s), \qquad
+\sigma \gets \mathsf{Sign}_\mathsf{sk}(q, m), \qquad
+\mathsf{Ver}(\mathsf{pk}, q, m, \sigma) \in \bool , \qquad 0 \le q < 2^h .
+\]
+A signature consists of the \emph{index} $q$, a one-time signature under the $q$-th key and the authentication path of that key. $\mathsf{Ver}(\mathsf{pk}, q, m, \sigma)$ accepts only if $\sigma$ carries the index $q$. The scheme is existentially unforgeable under the condition that every index signs at most one message. The signer is responsible for this condition.
+
+\section{Stateless Signatures}\label{app:hbs-slh}
+
+\index{SLH-DSA}
+$\mathsf{SLH} = (\mathsf{Gen}, \mathsf{Sign}, \mathsf{Ver})$ denotes SLH-DSA\footnote{NIST FIPS~205, \emph{Stateless Hash-Based Digital Signature Standard}.}. It places no condition on the signer.
+
+\section{Parameters}\label{app:hbs-params}
+
+\begin{longtable}{llrrp{3.6cm}}
+\textbf{Scheme} & \textbf{Parameter set} & \textbf{Public key} & \textbf{Signature} & \textbf{Condition on the signer} \\
+\hline
+\endhead
+$\mathsf{OTS}$ & \texttt{LMOTS\_SHA256\_N24\_W4} & 48 B & 1\,252 B & one message per key \\
+$\mathsf{LMS}$ & \texttt{LMS\_SHA256\_M24\_H25} & 48 B & 1\,860 B & one message per index \\
+$\mathsf{SLH}$ & \texttt{SLH-DSA-SHA2-128f} & 32 B & 17\,088 B & none \\
+\end{longtable}
+
+$\mathsf{LMS}$ uses the listed $\mathsf{OTS}$ parameter set and has $h = 25$, that is $2^{25}$ indices. For \texttt{LMOTS\_SHA256\_N24\_W4}, $n = 24$, $w = 4$, $p = 51$. A signature has $4 + n(p+1)$ bytes. Verification takes $\sum_i (2^w - 1 - a_i) \le 765$ applications of $f$, 383 on average. An $\mathsf{LMS}$ signature has $12 + n(p+1) + nh$ bytes, and its verification adds $h$ hash computations for the authentication path.

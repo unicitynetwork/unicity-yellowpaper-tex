@@ -1,0 +1,57 @@
+\subsection{Deferred-Reveal Predicate}\label{app:dr-predicate}
+
+The deferred-reveal predicate $\predi_\mathsf{dr}$ (Sec.~\ref{sec:dr-predicate}) authorizes one transition of one token state. Ownership is shown by opening a hash commitment, and the opening is disclosed only after the transition has been certified. The construction uses the hash function $H$, the one-time signature scheme $\mathsf{OTS}$ (Appendix~\ref{app:hbs-ots}) and the uniqueness of the registry of the Unicity Service (Sec.~\ref{sec:request-validation}).
+
+\paragraph{Keys.}
+Let $F$ be a pseudorandom function keyed with the owner's seed $k$, and let $\mathsf{DR}$, $\mathsf{DR\_OWN}$, $\mathsf{DR\_ADM}$ be fixed domain separators. For a fresh nonce $r$ the owner derives
+\begin{align*}
+x &= F_k(\mathsf{DR\_OWN}, r) \in \bits{256}, \\
+(\mathsf{sk}_a, y_a) &= \mathsf{OTS.Gen}(F_k(\mathsf{DR\_ADM}, r)), \\
+y &= H(\mathsf{DR}, r, x) ,
+\end{align*}
+and passes $\predi = \predi_\mathsf{dr}(y, y_a, r)$ to the sender as the recipient predicate. The value $x$ is pseudorandom and satisfies the requirement on the state mask (Sec.~\ref{sec:token-state}).
+
+\paragraph{Relations.}
+Let $T$ be a transfer transaction with data $T.D = (\predi', x, \auxd')$, $\txhash = H(T.D, \tau_Q(T))$ and $m = H(\sthash, \txhash)$.
+\begin{align*}
+\predi^\mathsf{adm}_\mathsf{dr}(y, y_a, r; \tau, m, \sigma_a) = 1 &\iff \mathsf{OTS.Ver}(y_a, m, \sigma_a) = 1 , \\
+\predi^\mathsf{own}_\mathsf{dr}(y, y_a, r; \tau, m, T) = 1 &\iff H(\mathsf{DR}, r, T.D.x) = y .
+\end{align*}
+Neither relation depends on $\tau$.
+
+\paragraph{Transition.}
+In the state $(\predi, \sthash)$ with $\predi = \predi_\mathsf{dr}(y, y_a, r)$ the owner:
+\begin{enumerate}
+	\item forms $D = (\predi', x, \auxd')$ with the state mask $x$ derived above, chooses $\tau_Q$, and computes $\txhash = H(D, \tau_Q)$ and $m = H(\sthash, \txhash)$;
+	\item computes $\sigma_a = \mathsf{OTS.Sign}(\mathsf{sk}_a, m)$ and submits $Q = (\predi, \sthash, \txhash, \tau_Q, \sigma_a)$;
+	\item obtains $\pinc$ with reference time $\tau$ and verifies $\mathcal{V}(H(\predi, \sthash), H(\txhash, \tau), \pinc, \mathcal{CD}_\beta, \mathcal{T}) = 1$;
+	\item then, and not earlier, discloses the certified transaction $(T, \tau, \pinc)$, and with it $x$, to the recipient.
+\end{enumerate}
+The recipient verifies the certified transfer as in Sec.~\ref{sec:transfer-tx} and evaluates $\predi^\mathsf{own}_\mathsf{dr}$ in step~5. The certification data of a token need not contain $\sigma_a$.
+
+\paragraph{Requirements on the owner.}
+\begin{enumerate}
+	\item[R1.] $x$ is disclosed only as part of $T$, and only after step~3 has succeeded for the transaction hash of $T$.
+	\item[R2.] A predicate is used for one token state. If the owner holds several states with the same predicate, R1 applies to them jointly: $x$ is disclosed after all of them are certified.
+	\item[R3.] $\mathsf{sk}_a$ signs for one state. A request is resubmitted unchanged.
+\end{enumerate}
+
+\paragraph{Security.}
+Let $R$ be the registry of the Unicity Service, a map $\mathsf{sid} \mapsto H(\txhash, \tau)$ with at most one value per key. The adversary controls the network and the Unicity Service, knows the token and therefore $\mathsf{sid} = H(\predi, \sthash)$, obtains every request of the owner, chooses the transactions that the owner forms, and may be a previous or a later owner. The owner follows R1 to R3. $H$ is modelled as a random oracle.
+
+\emph{Ownership.} Suppose token verification accepts a certified transition $(T, \tau, \pinc)$ out of $(\predi, \sthash)$ that the owner did not form. Acceptance requires $H(\mathsf{DR}, r, T.D.x) = y$ and $R[\mathsf{sid}] = H(\txhash(T), \tau)$. Then one of the following holds.
+\begin{enumerate}
+	\item The owner has not disclosed $x$. Before the disclosure the adversary holds $y$ and the transaction hashes $H(D_i, \tau_{Q,i})$ of the owner's transactions, each with $D_i = (\predi'_i, x, \auxd'_i)$. The adversary has found a preimage of $y$ under $H(\mathsf{DR}, r, \cdot)$, at a cost of $2^{256}$ evaluations of $H$, or $2^{128}$ quantum evaluations.
+	\item The owner has disclosed $x$. By R1, $R[\mathsf{sid}] = H(\txhash(T^*), \tau^*)$ for a transaction $T^*$ of the owner. Since $T \ne T^*$, either $H$ has a collision or $R$ holds two values for $\mathsf{sid}$.
+\end{enumerate}
+In particular, any number of conflicting requests of the owner may be pending: at most one is recorded, and $x$ is disclosed with that one.
+
+\emph{Destruction.} A value $R[\mathsf{sid}]$ that no transaction opens makes the state unspendable. A Unicity Service that evaluates $\predi^\mathsf{adm}_\mathsf{dr}$ records such a value only for a forged signature under $y_a$. One signature under $y_a$ does not enable a forgery; signatures on two distinct messages may, hence R3. A Unicity Service that does not evaluate the admission relation can record such a value for a state of any predicate type.
+
+\paragraph{Remarks.}
+\begin{enumerate}
+	\item After the disclosure, $x$ is known to every later holder of the token. If a recorded value $R[\mathsf{sid}]$ were lost, in violation of append-only consistency (Sec.~\ref{sec:consistency-proof}), any such holder could record another transition of the state. For a signature predicate only the owner could.
+	\item If two states carry the same predicate, the disclosure of $x$ for one of them exposes the other to everyone who knows that state. This is the reason for R2. The derivation of unlinkable predicates from a persistent key (Sec.~\ref{sec:private-transactions}) does not apply: the recipient supplies a fresh predicate for every transfer.
+	\item Predicates that combine the consent of several parties are not covered. A party could withhold its opening after certification.
+	\item With \texttt{LMOTS\_SHA256\_N24\_W4} (Appendix~\ref{app:hbs-params}), $y$ has 32 bytes, $y_a$ 48 bytes and $\sigma_a$ 1\,252 bytes. The token contains no data beyond the transaction, and the ownership relation costs one evaluation of $H$.
+\end{enumerate}

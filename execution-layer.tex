@@ -146,7 +146,7 @@ A \emph{certified transfer transaction} is a tuple $(T, \tau, \pi)$, where $T$ c
 	\item $\pi.UC.C^\mathsf{r}.\alpha = \mathcal{T}.\alpha$ \quad (inclusion proof is from the same network as the trust base)
 	\item require $\tau=\tau(\pi)$; derive $\txhash=H(T.D,\tau_Q(T))$ and $v=H(\txhash,\tau)$
 	\item if $\tau_Q(T)\ne\bot$, require $\tau < \tau_Q(T)$
-	\item require $\predi(\tau, H(\sthash, \txhash), u) = 1$, where $u$ is recovered from the certification data accompanying $\pi$
+	\item require $\predi^\mathsf{own}(\tau, H(\sthash, \txhash), w) = 1$ (Sec.~\ref{sec:predicate-relations}); unless the predicate type defines another witness, $\predi^\mathsf{own} = \predi$ and $w = u$ is recovered from the certification data accompanying $\pi$
 	\item $\mathcal{V}(H(\predi, T.\sthash), v, \pi, \mathcal{CD}_\beta, \mathcal{T}) = 1$ \quad (inclusion proof valid and certified by the correct shard)
 	\item Additional token type-specific checks
 \end{enumerate}
@@ -225,6 +225,16 @@ For every request, $\tau$ is committed by the leaf value $H(\txhash, \tau)$ (Sec
 Reading the time only from $UC.\mathcal{IR}.t$ identifies the validation time for a proof issued in the transition's own round. The SMT is append-only, so a leaf can be certified afresh against any later root, whose Input Record carries another round's reference time. The carried value $\tau(\pi)$ is therefore a property of the certified leaf rather than of the replaceable certificate chain.
 
 Note that $UC.\mathcal{IR}.t \ne UC.C^\mathsf{r}.t_r$ in general: $\mathcal{IR}.t$ is the reference time of the round \emph{being} certified (taken from the prior seal), whereas $C^\mathsf{r}.t_r$ is the wall-clock time at which the new seal itself was produced. It is $\mathcal{IR}.t$ that enters the leaf value.
+
+\subsubsection{Admission and Ownership}\label{sec:predicate-relations}
+
+\index{predicate!admission relation}\index{predicate!ownership relation}
+A predicate type defines two relations over the same parameters:
+\begin{itemize}
+	\item the \emph{admission relation} $\predi^\mathsf{adm}(\mathsf{par}; \tau, m, u)$, evaluated by the Unicity Service on the unlocking argument $u$ of a request (Sec.~\ref{sec:request-validation});
+	\item the \emph{ownership relation} $\predi^\mathsf{own}(\mathsf{par}; \tau, m, w)$, evaluated in token verification (Sec.~\ref{sec:transfer-tx}) on a witness $w$ held by the verifier.
+\end{itemize}
+Unless a predicate type states otherwise, $\predi^\mathsf{adm} = \predi^\mathsf{own} = \predi$ and $w = u$. Of the standard predicates, only the deferred-reveal predicate (Sec.~\ref{sec:dr-predicate}) has distinct relations. Where this specification evaluates $\predi(\tau, m, u)$, it denotes the admission relation in request validation and the ownership relation in token verification.
 
 \subsection{Standard Predicates}\label{sec:standard-predicates}
 
@@ -352,6 +362,21 @@ The \emph{STARK proof predicate} verifies a zero-knowledge STARK proof that an a
 \end{itemize}
 
 Recursive verification preserves token-history compression. The detailed relation and required choices are given in Appendix~\ref{app:stark-predicate}.
+
+\subsubsection{Deferred-Reveal Predicate}\label{sec:dr-predicate}
+
+\index{predicate!deferred-reveal ($\predi_\mathsf{dr}$)}
+The \emph{deferred-reveal predicate} $\predi_\mathsf{dr}(y, y_a, r;\cdot)$ is a one-time predicate built from the hash function $H$ and a hash-based one-time signature scheme $\mathsf{OTS}$ (Appendix~\ref{app:hbs-ots}). Its security does not depend on the hardness of the discrete logarithm problem. Its admission and ownership relations differ (Sec.~\ref{sec:predicate-relations}).
+
+\begin{itemize}
+	\item \textbf{Parameters}: $y \in \hashtype$ (commitment), $y_a$ (one-time verification key), $r \in \bitstr$ (nonce)
+	\item \textbf{Unlocking argument}: $u = \sigma_a$ (one-time signature)
+	\item \textbf{Witness}: $w = T$ (the spending transaction, with data $T.D = (\predi', x, \auxd')$)
+	\item \textbf{Admission}: $\predi^\mathsf{adm}_\mathsf{dr}(y, y_a, r; \tau, m, \sigma_a) = 1$ iff $\mathsf{OTS.Ver}(y_a, m, \sigma_a) = 1$
+	\item \textbf{Ownership}: $\predi^\mathsf{own}_\mathsf{dr}(y, y_a, r; \tau, m, T) = 1$ iff $H(\mathsf{DR}, r, T.D.x) = y$
+\end{itemize}
+
+The state mask $x$ of the spending transaction opens the commitment $y$. The owner keeps $x$ secret until the transition is certified and discloses it with the certified transaction. A predicate is used for one token state. The unlocking argument $\sigma_a$ is not needed in token verification. The protocol, the requirements on the owner and the security statement are given in Appendix~\ref{app:dr-predicate}.
 
 \section{Interaction with Unicity Service}\label{sec:el-us-interaction}
 

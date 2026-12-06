@@ -52,6 +52,8 @@ respective private key is controlled by the Node.
 
 ``SHA-256'' denotes the SHA-2 hash algorithm with 256-bit output and ``SHA-512'' denotes the SHA-2 hash algorithm with 512-bit output; both are specified by NIST FIPS 180-4.
 
+``LM-OTS'' and ``LMS'' denote the hash-based signature schemes of IETF RFC~8554, and ``SLH-DSA'' denotes the stateless hash-based signature scheme of NIST FIPS~205 (Appendix~\ref{app:hbs}).
+
 The list is non-exhaustive.
 
 
@@ -82,6 +84,8 @@ A shard leaf hashes, in sequence, the tagged input record, the technical-record 
 \subsection{Unicity Seal}\label{sec:seal-encoding}
 
 A seal is CBOR tag 39005 over $[1,\alpha,n_r,e_r,t_r,r_-,r,s]$, where $s$ is a map from validator identifiers to signature byte strings. The signing preimage is the deterministic encoding of the same tagged array with $s=\texttt{null}$. The signature slot is not removed. Full seal bytes retain the entire signature map.
+
+The hash-based seal (Sec.~\ref{sec:hb-seal}) is a separate version of this record. Its native encoding is not fixed here.
 
 In the distributed implementation, the field named \texttt{PreviousHash}, denoted $r_-$, is the hash of the QC's \texttt{VoteInfo}. QC verification recomputes that hash before checking the signatures. It is not the previous unicity-tree root.
 

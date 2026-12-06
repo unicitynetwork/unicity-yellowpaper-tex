@@ -1343,7 +1343,7 @@ Table~\ref{ta:when-epoch} provides a non-exhaustive list of configuration change
 
 Adding and removing of validators may incur changes in the respective quorum sizes. Communication layer changes are entirely handled by the communication layer. By ``adding or removing a validator'' we mean a change in actively participating validator identifier sets.
 
-\section{BFT Core Epoch Change}
+\section{BFT Core Epoch Change}\label{sec:rc-epoch-change}
 
 In order to facilitate a dynamic, responsive BFT Core, it is necessary to adjust its parameters on the fly. In particular, it is necessary to add new validators and retire some existing ones to maintain a healthy validator set, due to changing requirements and operating conditions.
 
@@ -1741,3 +1741,81 @@ Unicity Trust Base is a tuple of aggregate public key and a numeric parameter ($
 A standardization attempt of the closest appropriate signature scheme is available from IETF --- \url{https://datatracker.ietf.org/doc/draft-irtf-cfrg-bls-signature/}.
 
 Specifically, threshold signature schemes are avoided because of 1) accountability requirement 2) complicated and security-critical key setup, and 3) missing support of non-equal voting powers.
+
+
+\subsection{Hash-Based Seal}\label{sec:hb-seal}
+
+\index{unicity seal!hash-based version}\index{unicity trust base!hash-based version}
+This version of the Unicity Seal and of the Unicity Trust Base, denoted $v = \mathsf{hb}$, uses hash-based signatures only (Appendix~\ref{app:hbs}): the stateful scheme $\mathsf{LMS}$ with $2^h$ indices per key for the seal, and the stateless scheme $\mathsf{SLH}$ for all other signed messages. It is defined for the distributed, dynamic BFT Core (Sec.~\ref{sec:ddrc}). The earlier versions remain as defined above.
+
+\paragraph{Trust base record.}
+\[
+T_e = (\alpha, e, n_e, \mathcal{V}_e, k_e, r, h_\mathsf{cr}, h_{e-1}), \qquad
+\mathcal{V}_e = \{ (\nu, b_\nu, \mathsf{pk}_\nu, \beta_\nu, \mathsf{pk}'_\nu) \} ,
+\]
+with the fields 1 to 8 of Table~\ref{ta:t-drc}, where $\mathcal{V}_e$ takes the place of field~4. For a validator $\nu$ with stake $b_\nu$, $\mathsf{pk}_\nu$ is an $\mathsf{LMS}$ public key (the \emph{seal key}), $\beta_\nu \le n_e$ is the \emph{base round} of that key, and $\mathsf{pk}'_\nu$ is an $\mathsf{SLH}$ public key. The record has no signature field.
+
+\paragraph{Seal.}
+\[
+C^\mathsf{r} = (\alpha, n_r, e_r, t_r, r_-, r, h_\mathcal{T}; s), \qquad
+h_\mathcal{T} \in \hashtype\opt, \qquad
+s = \{ (\nu, \sigma_\nu) \} .
+\]
+A validator $\nu$ signs the seal with its vote of round $n_r + 1$ (Commit Rule, Sec.~\ref{sec:atomic-broadcast}):
+\[
+\sigma_\nu = \mathsf{LMS.Sign}_{\mathsf{sk}_\nu}(q_\nu, \overline{C^\mathsf{r}}), \qquad q_\nu = n_r + 1 - \beta_\nu .
+\]
+By the rule of Sec.~\ref{sec:rc-epoch-change}, $e_r$ identifies the record $T_{e_r}$ of the signers.
+
+\begin{algorithmic}[0]
+  \Function{VerifyUnicitySeal}{$r, C^\mathsf{r}, \mathcal{T}$}
+    \If{$\mathcal{T}.\alpha \ne C^\mathsf{r}.\alpha \lor r \ne C^\mathsf{r}.r$}
+        \State \Return $0$
+    \EndIf
+    \State $T \gets \mathcal{T}[C^\mathsf{r}.e_r]$
+    \If{$T = \bot$}
+      \State \Return \textbf{error}  \Comment{No record in trust base for the epoch}
+    \EndIf
+    \State ensure($C^\mathsf{r}.s$ is well formed and has distinct signer identifiers)
+    \State $w \gets 0$
+    \For{$(\nu,\sigma_\nu)\in C^\mathsf{r}.s$}
+      \If{$\nu\in T.\mathcal{V}\ \land\ \mathsf{LMS.Ver}(T.\mathsf{pk}_\nu,\; C^\mathsf{r}.n_r + 1 - T.\beta_\nu,\; \overline{C^\mathsf{r}},\; \sigma_\nu)=1$}
+        \State $w \gets w+T.b_\nu$
+      \EndIf
+    \EndFor
+    \State \Return $(w\ge T.k)$
+  \EndFunction
+\end{algorithmic}
+
+\paragraph{Trust base.}
+Let $B$ be the block that changes the epoch to $e+1$ (Sec.~\ref{sec:rc-epoch-change}). Its payload is the record $T_{e+1}$. The seal $C^\mathsf{r}$ with $n_r = B.n$ has $h_\mathcal{T} = H(T_{e+1})$. Every other seal has $h_\mathcal{T} = \bot$. The trust base is the sequence
+\[
+\mathcal{T} = ((T_j, C_j), \ldots, (T_k, C_k)) , \qquad \mathcal{T}[i] = T_i ,
+\]
+where $C_i$ is the seal with $C_i.h_\mathcal{T} = H(T_i)$. Define
+\[
+\mathsf{Link}(T_{i-1}, T_i, C_i) = 1 \iff
+\left\{
+\begin{array}{l}
+T_i.\alpha = T_{i-1}.\alpha, \quad T_i.e = T_{i-1}.e + 1, \quad T_i.h_{e-1} = H(T_{i-1}), \\[2pt]
+C_i.h_\mathcal{T} = H(T_i), \quad C_i.e_r = T_{i-1}.e, \quad C_i.n_r < T_i.n_e, \\[2pt]
+\mathsf{VerifyUnicitySeal}(C_i.r, C_i, (T_{i-1})) = 1 .
+\end{array}
+\right.
+\]
+$\mathsf{VerifyUnicityTrustBase}$ is the function of Sec.~\ref{ch:m-rc}, with every check $\mathsf{Ver}_{T_{i-1}.\mathsf{pk}}(T_i, T_i.s)$ replaced by $\mathsf{Link}(T_{i-1}, T_i, C_i)$. A record is thus authentic if and only if the validators of the preceding epoch have committed it.
+
+\paragraph{Seal keys.}
+A \emph{session} of a validator $\nu$ is a maximal sequence of consecutive epochs in which $\nu$ is a member of $\mathcal{V}_e$ with the same seal key. Within a session $(\mathsf{pk}_\nu, \beta_\nu)$ is constant, and $\beta_\nu = n_{e_0}$ for the first epoch $e_0$ of the session. A validator that is assigned again after an interruption, or that replaces its seal key, starts a new session.
+
+Let $E$ bound the length of an epoch in rounds, $n_{e+1} - n_e \le E$. A record $T_e$ is admissible only if
+\[
+\beta_\nu + 2^h \ge n_e + 2E \qquad \text{for every } \nu \in \mathcal{V}_e .
+\]
+By the Voting Rule (Sec.~\ref{sec:atomic-broadcast}) a validator signs at most one vote per round, and it stores the round before it signs. Every index $q_\nu$ therefore signs at most one message, as $\mathsf{LMS}$ requires. $\mathsf{VerifyUnicitySeal}$ determines $q_\nu$ from $n_r$, so two signatures of a validator with the same index can be accepted only for seals with the same $n_r$.
+
+\paragraph{Other signatures.}
+Block proposals, timeout messages and forwarded change requests of BFT Core validators are signed with $\mathsf{SLH}$ under $\mathsf{pk}'_\nu$. Certification requests of shard validators are signed with $\mathsf{SLH}$ under the keys of the shard configuration. These signatures are not part of any proof.
+
+\paragraph{Parameters.}
+\texttt{LMS\_SHA256\_M24\_H25} with \texttt{LMOTS\_SHA256\_N24\_W4} ($h = 25$) for the seal, \texttt{SLH-DSA-SHA2-128f} for the other signatures (Appendix~\ref{app:hbs-params}), and $E = 2^{22}$. The signatures of a seal occupy $1\,860 \cdot |s|$ bytes.
