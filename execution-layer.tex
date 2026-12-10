@@ -13,13 +13,16 @@ The model relies on three key principles:
 	\item \textbf{Recipient verification}: The recipient (relying party) independently verifies the complete token history before accepting a transfer.
 \end{enumerate}
 
+\paragraph{Aggregation partition.}\label{sec:aggregation-profile}\index{aggregation partition}
+The current token/aggregation profile uses the constant $\beta_{\mathsf{agg}}=7$. Every accepted application proof, including proofs in nested tokens and consolidated histories, must belong to this partition and to the independently trusted network. Generic certificate-tree operations remain applicable to other partitions.
+
 \subsection{Token Lifecycle}\label{sec:token-lifecycle}
 
 A token progresses through the following stages:
 \begin{description}
 \item[Minting]\index{mint transaction} Creates a new token with an initial state. Minting uses a publicly known minting key pair $(\mathsf{sk}_\mathsf{mint}, \mathsf{pk}_\mathsf{mint})$ which MAY be network specific.
 \item[Transfer]\index{transfer transaction} Changes ownership by spending the current state and creating a new state with a new owner predicate.
-\item[Compression]\index{token compression} Compacts the token by replacing a set of transactions with a cryptographic proof of validity of these transactions.
+\item[Compression]\index{token compression} Compacts the token by replacing a set of transactions with a cryptographic proof of validity of these transactions. See Appendix~\ref{sec:stark-history-compression} for recursive verification of STARK spending proofs.
 \item[Split]\index{split transaction} (Fungible tokens only.) Burns the original token and mints new tokens, with a cryptographic value conservation proof ensuring no value is created or destroyed. See Sec.~\ref{sec:token-splitting}.
 \item[Burn]\index{burn transaction} Permanently locks a token by transferring it to a burn predicate that cannot be unlocked. See Sec.~\ref{sec:burn-transaction}.
 \end{description}
@@ -55,7 +58,7 @@ A \emph{token}\index{token!structure} is a self-contained data structure carryin
 \]
 where $T_0^\mathsf{cert}$ is a certified mint transaction and $T_i^\mathsf{cert}$ for $i > 0$ are certified transfer transactions.
 
-Let $\mathbb{T}_\bot=\mathbb{T}\cup\{\bot\}$. Every transaction $T$ carries an exclusive request timeout $\tau_Q(T)\in\mathbb{T}_\bot$, where $\tau_Q(T)=\bot$ delegates the choice of deadline to the Unicity Service and requires no client clock. The timeout occupies a fixed position in the transaction encoding and is committed by the transaction hash in either case (Appendix~\ref{app:encodings}). A certified transaction carries its transaction, the reference time $\tau$ at which its leaf was created, and its inclusion proof. The concrete proof representation also carries the certification data needed to reconstruct the service request and the same reference time. Both must match. (Appendix~\ref{app:execution-layer}).
+Let $\mathbb{T}_\bot=\mathbb{T}\cup\{\bot\}$. Every transaction $T$ carries an exclusive request timeout $\tau_Q(T)\in\mathbb{T}_\bot$, where $\tau_Q(T)=\bot$ delegates the choice of deadline to the Unicity Service and requires no client clock. The timeout occupies a fixed position in the transaction encoding and is committed by the transaction hash in either case (Appendix~\ref{app:encodings}). A certified transaction has its transaction, inclusion proof and reference time $\tau$ at which its leaf was created; the reference time is derived from the proof in the concrete encoding. The concrete proof representation also carries the certification data needed to reconstruct the service request and the same reference time. These bind the same transaction and reference time (Appendix~\ref{app:execution-layer}).
 
 \subsubsection{Mint Transaction}\label{sec:mint-tx}
 
@@ -70,7 +73,7 @@ D_\mathsf{mint} = (\alpha, \predi', \mathsf{salt}, \mathsf{ty}, \mathsf{reason},
 	\begin{itemize}
 		\item $\alpha \in \mathbb{A}$ -- network identifier, binding the token to a specific Unicity network instance
 		\item $\predi'$ -- spending predicate of the first owner
-		\item $\mathsf{salt} \in \{0,1\}^{256}$ -- token identifier salt, chosen by the minter and required to be unique among the minter's salt choices (e.g.\ by uniform random sampling or by a local counter); $\mathsf{salt}$ has no masking role and need not be high-entropy
+		\item $\mathsf{salt} \in \{0,1\}^{256}$ -- token identifier salt, which MUST be unique across all minters on $\alpha$ (e.g.\ uniform random sampling or a secret-key PRF on a non-repeating counter). If value is committed to $\mathsf{id}$ before minting, $\mathsf{id}$ MUST remain unpredictable until genesis certification.
 		\item $\mathsf{ty}$ -- token type, classifying the token category, defining its mandatory validation rules
 		\item $\mathsf{reason}$ -- mint reason; content depends on the token type. Justifies minting this token, e.g., by proving minting authority
 		\item $\auxd'$ -- auxiliary payload (application-specific; e.g. asset value for fungible tokens)
@@ -337,6 +340,18 @@ Clause~(a) allows the recipient to claim the token before the timeout by reveali
 
 Example use-case is atomic swap, where two HTLC predicates on different ledgers/partitions share the same hash lock $y$; claiming on one ledger reveals $x$, enabling the counterparty to claim on the other. Note that this assumes ledgers to be public, which is not always the case on p2p networks.
 
+\subsubsection{STARK Proof Predicate}\label{sec:stark-predicate}
+
+\index{predicate!STARK proof ($\predi_\mathsf{stark}$)}
+The \emph{STARK proof predicate} verifies a zero-knowledge STARK proof that an agreed program authorizes the spending message, following the computational-integrity model of Appendix~\ref{app:zk-consistency-proof}.
+
+\begin{itemize}
+  \item \textbf{Parameters}: STARK verification profile $\mathcal{S}$, program commitment $h_P$, public policy parameters $a$, and time mode $\mathsf{tm}$.
+  \item \textbf{Unlocking argument}: $u=\Pi$, a proof generated using a private witness.
+  \item \textbf{Definition}: $\predi_\mathsf{stark}(\mathcal{S},h_P,a,\mathsf{tm};\tau,m,\Pi)=1$ iff $\Pi$ proves that the committed program accepts $m$ under policy $a$, bound to the current predicate and, when required by $\mathsf{tm}$, the certified time $\tau$.
+\end{itemize}
+
+Recursive verification preserves token-history compression. The detailed relation and required choices are given in Appendix~\ref{app:stark-predicate}.
 
 \section{Interaction with Unicity Service}\label{sec:el-us-interaction}
 
@@ -523,7 +538,7 @@ Given a token whose mint reason claims split origin, the verifier must perform a
 \begin{enumerate}
 	\item Decode the mint reason, manifest, payloads and proofs using deterministic CBOR.  Reject wrong or unknown tags, non-canonical integers or byte strings, duplicate or unordered asset identifiers, invalid field counts or types, trailing bytes, arithmetic overflow and any input exceeding the protocol's decoding and verification limits.
 	\item Verify the output mint transaction and its Unicity Certificate.  Decode and validate its auxiliary payload according to its token type; the payload must contain a non-empty canonical collection of distinct, positive-valued assets.
-	\item Recursively verify the complete burned source token, including every Unicity Certificate, transaction, nested mint reason, fungible payload and token type specific issuance policy, under the same trust base $\mathcal{T}$, verifier registry and cumulative resource limits used for the output.  Both tokens must have network identifier $\mathcal{T}.\alpha$.
+	\item Recursively verify the complete burned source token, including every Unicity Certificate, transaction, nested mint reason, fungible payload and token type specific issuance policy, under the same trust base $\mathcal{T}$, verifier registry and cumulative resource limits used for the output.  Both tokens must have network identifier $\mathcal{T}.\alpha$ and satisfy the aggregation-partition binding of Sec.~\ref{sec:aggregation-profile}.
 	\item Require the source token to end in a certified transfer whose auxiliary data is the exact canonical split-manifest encoding $b_\mathcal{M}$ and whose recipient predicate is exactly $\predi_\mathsf{burn}(\mathsf{SHA\text{-}256}(b_\mathcal{M}))$.
 	\item Decode the source fungible payload, place its distinct asset identifiers in canonical order, and require the manifest to contain exactly one root hash for each source asset in that order.
 	\item Require the output token type to be byte-identical to the source token type.  A split proof cannot authorize minting under any other token type, even if that type would decode the same asset identifiers and amounts.
@@ -548,20 +563,21 @@ The reason hash $h_\mathsf{reason}$ links the burn to its purpose. In a split op
 \index{bridge}\index{bridged asset}
 A fungible token may represent an asset held in custody on an \emph{external chain} (e.g.\ an account-based EVM chain). Bridging is bi-directional. \emph{Bridge-in} locks the external asset in a settlement contract (the \emph{vault}) and mints a Unicity token whose mint reason (Sec.~\ref{sec:mint-justification}) is a \emph{backing proof} binding the token to that lock. \emph{Bridge-out}, or \emph{return}, burns the Unicity token and releases the matching external asset. Both directions are realized without a trusted bridge operator or committee: bridge-in as a token-type specific mint-reason verifier that every recipient re-runs, and bridge-out as a succinct validity proof the vault verifies. This section specifies both; concrete data structures and algorithms are in Appendix~\ref{app:bridging}.
 
-\subsection{Bridge-In: Lock and Mint}\label{sec:bridge-in}
+\subsection{Bridge-In: Mint and Lock}\label{sec:bridge-in}
 
-To bring an asset in, the locker fixes the recipient's first-owner predicate $\predi'_0$ and a token salt, determining the token identifier $\mathsf{id} = H(\mathsf{salt},\alpha)$ (Sec.~\ref{sec:mint-tx}) and the recipient commitment $h_\mathsf{rcpt} = H(\mathsf{CBOR}(\predi'_0))$. The locker calls the vault on the external chain, which escrows the asset into pooled custody, assigns a monotone lock nonce $n$, and emits a \emph{lock event} committing to $\mathsf{id}$, $h_\mathsf{rcpt}$, and the locked amount. The locker then mints a Unicity token of type $\mathsf{ty}$ to $\predi'_0$ whose genesis carries a \emph{backing reason} that references the lock by $(\chi, a_\mathsf{V}, a_\mathsf{A}, n)$ (Appendix~\ref{app:bridging-lock}).
+The locker chooses a secret salt, the first-owner predicate $\predi'_0$, and value $v$, deriving $\mathsf{id} = H(\mathsf{salt},\alpha)$ and $h_\mathsf{rcpt} = H(\mathsf{CBOR}(\predi'_0))$. It MUST verify and durably store the genesis certification before submitting the external lock (Appendix~\ref{app:bridging-order}). The genesis's \emph{backing reason} names $(\chi,a_\mathsf{V},a_\mathsf{A})$; the vault escrows $v$ and records the lock under $\kappa = H(\mathsf{id},h_\mathsf{rcpt},v)$ with a monotone nonce $n$. The token is accepted only after a matching lock is final.
 
-Minting is permissionless: the minter key is a public constant derived from $\mathsf{id}$ (Appendix~\ref{app:el-constants}), so a valid genesis signature conveys no authority by itself. Authority comes entirely from the backing reason, verified by every recipient as the token-type specific mint-reason check (Sec.~\ref{sec:mint-tx}, step~5). The verifier (Appendix~\ref{app:bridging-backing}) confirms that a \emph{final} lock with nonce $n$ exists at the configured vault and asset on the configured chain, and binds it to the genesis: the lock's committed identifier equals $\mathsf{id}$, its recipient commitment equals $h_\mathsf{rcpt}$, and its amount equals the genesis's declared value for $\mathsf{aid}$. The reason body carries only the lock locator and the trust anchors; every security-relevant value is read from the certified genesis and the lock event and validated cryptographically.
+Minting is permissionless: the mint key is public (Appendix~\ref{app:el-constants}). Authority comes from the token-type mint-reason check (Sec.~\ref{sec:mint-tx}, step~6): the verifier computes $\kappa$ from the certified genesis and checks a final lock at the configured chain, vault, and asset with the same identifier, recipient commitment, and value (Appendix~\ref{app:bridging-backing}).
 
-Bridge-in cannot be instantaneous. A reorganization of the external chain could undo the lock after the token is minted and in circulation, so a recipient must wait for the lock to be final on the external chain before treating the token as good. This finality wait is intrinsic to accepting a deposit from a chain with probabilistic finality. Confirming the lock requires reading external-chain state: the recipient does so either by querying an external-chain node, or by verifying an external-chain inclusion proof carried in the backing reason against a pinned external-chain anchor (Appendix~\ref{app:bridging-finality}). Either way each recipient is its own verifier, so bridge-in introduces no trusted bridge party; its only assumption is the external chain's own consensus.
+Each recipient verifies external finality by querying an external-chain node or checking a separately supplied inclusion proof against a pinned external-chain anchor (Appendix~\ref{app:bridging-finality}). Acceptance assumes the external chain's consensus and finality rule.
 
-The wait is enforced by each verifier for itself, not attached to the token as a global condition. In particular, the locker minting to a predicate it already controls needs no wait: it already knows whether its own deposit exists, so no reorganization can surprise it, and a wallet may show such a token to its own owner immediately. The wait binds the first party that did \emph{not} witness the lock --- typically the first recipient the token reaches after leaving the locker's own custody --- since only that party's own $\Call{LockFinal}{}$ check protects it from a lock later undone by a reorganization.
+The locker may display its own token before finality, bearing the reorganization risk; this does not waive any recipient's backing check.
 
 \paragraph{Security.}
 \begin{description}
 \item[No mint without a lock] The backing verifier accepts the genesis only if a matching final lock exists on the configured chain and asset; a token minted without a lock fails verification and is never accepted.
 \item[No double mint] The genesis of a token with identifier $\mathsf{id}$ is recorded at a single state determined by $\mathsf{id}$ (Sec.~\ref{sec:mint-tx},~\ref{sec:request-validation}); since the lock commits to $\mathsf{id}$, one lock funds exactly one token and cannot be replayed for a second mint.
+\item[No mint-slot blocking] Certification precedes disclosure of $\mathsf{id}$; a conflicting lock either has a distinct $\kappa$ or fully backs the certified genesis (Appendix~\ref{app:bridging-in-security}).
 \item[No theft] Although anyone may construct the genesis, $h_\mathsf{rcpt}$ binds ownership to the predicate the locker named on the external chain, so only the intended recipient can spend the minted token.
 \item[No value inflation] The declared genesis value for $\mathsf{aid}$ must equal the locked amount, so minted value never exceeds custody.
 \item[No rogue contract] The chain, vault, and asset in the reason must equal the pinned configuration, so a genesis pointing at an unauthorized contract is rejected.
@@ -591,8 +607,8 @@ The nullifier accumulator can be deterministically rebuilt by anybody based on t
 For a batch of $B$ burns, the proof attests the conjunction of the following claims:
 
 \begin{description}
-\item[Anchor.] A single recent Unicity Certificate $UC^*$ certifies an SMT root $h^* = UC^*.IR.h$ under $\mathcal{T}$, and $H(\mathcal{T}) = h_\mathcal{T}$. Because the SMT is add-only (Sec.~\ref{sec:smt}), every state a token ever occupied remains provable under any later root, so one $UC^*$ anchors entire token histories. The proof verifies this BFT certificate \emph{once} per batch, instead of one certificate per transition.
-\item[Finality.] Each burned token verifies by $\Call{VerifyToken}{}$, with every certified transaction's leaf shown included under the shared root $h^*$; in particular the final state is a burn whose auxiliary data is the encoded return reason and whose recipient predicate binds its hash. This anchored mode is restricted to predicates whose validation does not depend on the original Unicity request-validation time.
+\item[Anchor.] One seal $C^{\mathsf r,*}$ authenticates the participating shards' UCs under $\mathcal T$, with $H(\mathcal T)=h_\mathcal T$. They define a root map $\mathcal H^*[\sigma]=UC^*_\sigma.IR.h$. The seal is verified once and each shard body is verified against it (Sec.~\ref{sec:consolidation}).
+\item[Finality.] Each burned token verifies by $\Call{VerifyToken}{}$, routing every historical leaf to its authenticated shard root $\mathcal H^*[\sigma]$ and preserving its original reference time; the final state is a burn whose auxiliary data is the encoded return reason and whose recipient predicate binds its hash. This anchored mode is restricted to predicates whose validation does not depend on the original Unicity request-validation time.
 \item[Value and backing.] Each burned amount equals the token's certified value for $\mathsf{aid}$, which traces --- through split value-conservation (Sec.~\ref{sec:split-verification}) --- to a genesis whose backing proof references a lock the vault recorded at bridge-in.
 \item[Destination.] Each $\mathcal{R}$ matches the pinned configuration and yields a public \emph{release leaf} (recipient, amount, fee).
 \item[Replay.] Each nullifier is absent from the input accumulator root $A_\mathsf{old}$; inserting them yields $A_\mathsf{new}$.
