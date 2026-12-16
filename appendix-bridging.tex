@@ -287,7 +287,7 @@ g\le e\le T,\qquad r\ge r_e,\qquad e<T\ \Longrightarrow\ r<r_{e+1},
 \]
 where $r_e$ is the start round of epoch $e$. Valid signatures of distinct members must contribute at least $\lfloor 2W_e/3\rfloor+1$ of total weight $W_e$.
 
-The verifier knows the end round of an epoch only after it has authenticated the next entry. Until the registry imports that entry, safety depends on the retired quorum signing nothing after the switch. Before paying to submit a transaction, the payer checks that the destination registry has imported all epochs needed to verify the evidence. If an entry is missing, verification must wait. The verifier can authenticate an old deposit using its original signatures. The window for accepting current certificates and the liability periods in Sec.~\ref{sec:gov-invariants} do not limit this historical check.
+The verifier knows the end round of an epoch only after it has authenticated the next entry. Until the registry imports that entry, safety depends on the retired quorum signing nothing after the switch. Before paying to submit a transaction, the payer checks that the destination registry has imported all epochs needed to verify the evidence. If an entry is missing, verification must wait. The verifier can authenticate an old deposit using its original signatures. The liability periods in Sec.~\ref{sec:gov-invariants} do not limit this historical check.
 
 For each certificate, the verifier checks the network, partition and shard. It verifies the complete paths from the input record, technical record hash and shard configuration hash to the seal. The aggregation and EVM certificates may have different seals. For an EVM event let
 \[

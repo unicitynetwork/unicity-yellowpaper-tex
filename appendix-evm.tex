@@ -19,8 +19,7 @@ $f_\mathsf{base}^\mathsf{min}$ & custom base-fee floor & positive; validated on 
 $\mathsf{validity}$ & attested, witness or succinct & witness mandatory if configured\\
 $a_\mathsf{sys},a_\mathsf{sr}$ & system origin and registry & fixed; no system-origin key\\
 $a_\mathsf{bi}$ & builtin address assignments & fixed, versioned interfaces\\
-$W_\mathsf{cert}$ & ordinary certificate age limit & certified root rounds\\
-$E_\mathsf{cache}$ & recent trust-base cache target & obligations override eviction\\
+Trust-base history & verification keys and effective weights & every imported epoch\\
 $q_\mathsf{trans}$ & transitions per system input & bounded; no silent truncation\\
 \end{longtable}
 
@@ -28,9 +27,9 @@ The chain ID is assigned and checked against existing network allocations; a tru
 
 \section{Certification Request}\label{app:evm-cr}
 
-For the EVM shard, the signed request of Sec.~\ref{certification-request} contains the input record $(n,e,h',h,t,h_b)$ and two size fields. Here $\ell_B$ counts the bytes of the canonically encoded execution payload, excluding the accompanying authentication proofs. The reserved field $\ell_S$ is zero. A validator computes these fields from the proposed block before signing. Root validators group requests by the input record and both size fields within the same network, partition, shard and authorization. They count a validator at most once.
+For the EVM shard, the signed request of Sec.~\ref{certification-request} contains the input record $(n,e,h',h,t,h_b)$ and two size fields. Here $\ell_B$ counts the bytes of the canonically encoded execution payload, excluding the accompanying authentication proofs. The reserved field $\ell_S$ is zero. A validator computes these fields from the proposed block before signing. Consensus validators group requests by the input record and both size fields within the same network, partition, shard and authorization. They count a validator at most once.
 
-For a new block, root validators check that $n$ and $e$ agree with the authorizing technical record, that $h'$ matches the certified parent state and that $t=C^\mathsf{r}_-.t_r$. They require a 32-byte block hash and a new state root. The first block follows the genesis rule below. A repeat certificate preserves the previous record in full. If the assignment requires a proof of execution, the verifier checks the execution proof specified in Sec.~\ref{sec:evm-validity} against the configured verification key and execution rules.
+For a new block, Consensus validators check that $n$ and $e$ agree with the authorizing technical record, that $h'$ matches the certified parent state and that $t=C^\mathsf{r}_-.t_r$. They require a 32-byte block hash and a new state root. The first block follows the genesis rule below. A repeat certificate preserves the previous record in full. If the assignment requires a proof of execution, the verifier checks the execution proof specified in Sec.~\ref{sec:evm-validity} against the configured verification key and execution rules.
 
 \subsection{Authorization of the First Block}
 
@@ -70,7 +69,7 @@ Here $v$ identifies the execution rules, $e_-$ is the epoch of the certified inp
 
 The validator checks the configured registry address and code, the assignment, the last imported round and epoch, the progress and time counters, and the last acknowledged change against the parent state root. It uses either the verified parent state or account and storage proofs against that root. It also checks the previous block's system gas accounting. A response about the registry at a different block cannot establish these facts.
 
-Starting with the last record processed by the registry, the validator checks the sequence of subsequent records through the authorizing origin. It checks each link, the number of records and the final commitment against the authenticated root history. It recomputes the commitments in $D$ from these records, including the required trust-base bodies and handoff acknowledgements. In an ordinary handoff the BFT Core waits for the EVM to acknowledge the preceding assignment before preparing another. If the number of missing transitions exceeds the limit $q_\mathsf{trans}$, the node must recover the intervening state before signing. It cannot truncate the sequence to fit the limit.
+Starting with the last record processed by the registry, the validator checks the sequence of subsequent records through the authorizing origin. It checks each link, the number of records and the final commitment against the authenticated root history. It recomputes the commitments in $D$ from these records, including the required trust-base bodies and handoff acknowledgements. In an ordinary handoff the Consensus Layer waits for the EVM to acknowledge the preceding assignment before preparing another. If the number of missing transitions exceeds the limit $q_\mathsf{trans}$, the node must recover the intervening state before signing. It cannot truncate the sequence to fit the limit.
 
 The execution node checks the input commitment in \texttt{extraData} and performs the operation as $a_\mathsf{sys}$ at $a_\mathsf{sr}$ with zero value. The operation cannot issue currency. No private key controls $a_\mathsf{sys}$. An ordinary transaction cannot invoke the operation with that authority. The node applies the same checks during replay, using the canonical input and proofs supplied with the block.
 
@@ -86,7 +85,7 @@ root origin & latest imported root round, epoch, time, tree root and certified E
 assignment & committed identities, effective weights, thresholds and body hash\\
 transition cursor & last acknowledged handoff; ordered import with no gaps\\
 progress & ordinary root progress and certified time\\
-trust-base history & recent bodies plus all bodies required for outstanding liabilities\\
+trust-base history & verification keys, weights and activation rounds for all imported epochs\\
 \end{longtable}
 
 The registry counts each imported interval once. Repeating a certificate cannot create a second reward claim for an interval already accounted for. Ordinary contract calls cannot change the registry's record of which intervals it has processed.
@@ -106,7 +105,7 @@ $a_{0x0101}$ & version, domain, validator, canonical vote metadata, signed commi
 $a_{0x0102}$ & authenticated shard root, leaf key/value and inclusion path & validity\\
 \end{longtable}
 
-Certificate verification sums unique authorized signer weights, checks the epoch's active round interval, age, network and configuration, and rejects future rounds beyond the imported root origin. Newer certificates can be retried after privileged progress catches up. Historical evidence uses retained historical bindings and its own admissibility rules; ordinary certificate age rejection does not erase slashability. Included signers may be returned for inspection but do not prove absence of other votes.
+The verifier checks the network, configuration and signer epoch under the rules of Sec.~\ref{sec:epoch-seals}. The seal registry must already contain the entry for the signing epoch. Until the registry imports the successor entry, it cannot establish the end round of the latest epoch. Safety during this interval relies on the retirement rule of Sec.~\ref{sec:handoff-finality}. The registry retains the verification keys for every imported epoch. The age of a certificate alone cannot invalidate it. The signatures show who signed the supplied statement, but do not establish that other validators failed to vote.
 
 \section{Genesis State}\label{app:evm-genesis}
 
@@ -138,7 +137,7 @@ While an election result awaits a decision, the validator registry represents it
  c=(\alpha,\beta,\sigma,e+1,j,h_e,h_\mathsf{cfg},h_\mathsf{snap},
       \mathsf{members},h_\mathsf{exp},h_\mathsf{changes}).
 \]
-Here $j$ identifies the election attempt and $h_e$ identifies the preceding trust-base body. The remaining hashes commit to the rules, snapshot, exposures and changes included in the result. The election contract orders the members by stable identity. For each member it records the identity, generation, node identifiers, distinct signing keys, raw and effective weights and operator payee. The BFT Core verifies the complete result against the registry commitment in the certified EVM state. This check prevents a submitter from substituting an earlier result for the same epoch.
+Here $j$ identifies the election attempt and $h_e$ identifies the preceding trust-base body. The remaining hashes commit to the rules, snapshot, exposures and changes included in the result. The election contract orders the members by stable identity. For each member it records the identity, generation, node identifiers, distinct signing keys, raw and effective weights and operator payee. The Consensus Layer verifies the complete result against the registry commitment in the certified EVM state. This check prevents a submitter from substituting an earlier result for the same epoch.
 
 \paragraph*{Effective weight.}
 For a PoS committee of size $m$ let $X=\sum_\nu x_\nu$ be the sum of its raw weights and let $B>m$ bound the sum of the effective weights. The election contract rejects empty committees, zero weights and totals outside $\uint{64}$. It checks the integer arithmetic for overflow and computes the divisor and effective weights as follows.
@@ -147,7 +146,7 @@ For a PoS committee of size $m$ let $X=\sum_\nu x_\nu$ be the sum of its raw wei
  \lceil X/(B-m)\rceil& X>B,\end{cases}
  \qquad b_\nu=\max(1,\lfloor x_\nu/s\rfloor).
 \]
-Thus $1\le b_\nu\le x_\nu$. For $X>B$, $\sum_\nu b_\nu\le X/s+m\le B$. The BFT Core uses the resulting weights for leader selection. The two quorum calculations and the distribution of rewards use the same $b_\nu$. The assumption on Byzantine voting weight must hold after this conversion. If the BFT Core restores an assignment, its original weights and payees continue to apply.
+Thus $1\le b_\nu\le x_\nu$. For $X>B$, $\sum_\nu b_\nu\le X/s+m\le B$. The Consensus Layer uses the resulting weights for leader selection. The two quorum calculations and the distribution of rewards use the same $b_\nu$. The assumption on Byzantine voting weight must hold after this conversion. If the Consensus Layer restores an assignment, its original weights and payees continue to apply.
 
 \paragraph*{Continuity.}
 For predecessor $O$ and proposed successor $S$ let $U$ contain the identities that occur in both committees with unchanged node identifiers and signing keys. Changing only the payee leaves a validator in $U$. Write $d=|O|-|U|$ for the number of departures and $a=|S|-|U|$ for the number of arrivals. Let $w_C(\nu)=b^C_\nu/W_C$ be a validator's share of the voting weight in committee $C$, with share zero for validators outside $C$. The proposed successor must satisfy
@@ -163,30 +162,18 @@ Replacing a key counts as both a departure and an arrival because the old signin
 
 \section{Trust Base Record Derivation}\label{app:gov-trust-base}
 
-The BFT Core verifies the governance UC and registry proof against the expected network, shard, configuration, predecessor and election attempt. It checks that members appear in canonical order, that each binding is unique and that the weights, thresholds and committee changes meet the continuity and eligibility rules. It also checks that each proposed governance change is permitted. The election result identifies the proposed members, while the committed handoff determines the actual start round and state summary (Table~\ref{ta:gov-derive}).
+Let $\mathcal H$ be the final change record of Sec.~\ref{sec:handoff-states}. For an ordinary election the Consensus validators derive the ordered assignment $\mathcal V_{e+1}$ from the certified candidate $c$. They recompute the activation round $n_{e+1}$ and verify that the final record binds the same candidate, predecessor and handoff attempt. Write $r$ for the checkpoint commitment derived from the state at $\mathcal H$ (Appendix~\ref{app:evm-checkpoint}). The field $h_\mathsf{cr}$ commits to the network, predecessor assignment, handoff attempt, candidate and earliest permitted activation round. The body of the successor entry is
+\[
+ \overline T_{e+1}=(\alpha,e+1,n_{e+1},\{\nu,b_\nu\}_{e+1},
+              k_{e+1},r,h_\mathsf{cr},h_e).
+\]
+Here $\nu$ includes the Consensus validator's identity and verification key. The candidate binds the paired EVM keys and configuration. The checkpoint commitment $r$ includes the hash of the final change record $\mathcal H$, whose actual rounds become known only after preparation. The predecessor field is $h_e=H(\overline T_e)$. Neither a set of signatures nor the round in which a client obtains the proof of finality enters this calculation.
 
-\begin{longtable}{p{3.6cm}p{9.6cm}}
-\caption{Candidate and handoff to trust-base body.}\label{ta:gov-derive}\\
-\textbf{Field} & \textbf{Source}\\ \hline
-\endfirsthead
-\textbf{Field} & \textbf{Source}\\ \hline
-\endhead
-Network and epoch & verified network and expected successor\\
-Epoch start & actual committed boundary\\
-Members & root identities, verification keys and effective weights\\
-Root threshold & $\lfloor 2W_{e+1}/3\rfloor+1$\\
-State summary & certified boundary state including the EVM checkpoint commitment\\
-Change-record hash & commitment to the result and handoff\\
-Predecessor hash & canonical body identity of the current trust base\\
-\end{longtable}
-
-Before the switch, a quorum of the incumbent committee must sign the same body of the successor entry. The signature domain binds the network, protocol version, predecessor and transition attempt. The hash of the body excludes the signatures so that different valid subsets of signers identify the same entry.
-
-The signed history contains commitments to the checkpoint and election data. Clients can therefore identify the current authority from an authenticated checkpoint and the verified entries that follow it without downloading the full state, exposure history or separate proof witnesses with each entry (Sec.~\ref{sec:evm-evidence}).
+An outgoing quorum signs the same body after finality and before the switch. Each signature binds the protocol version and network, and, through $h_\mathsf{cr}$, the specific attempt. A client verifying the signed history can identify the successor authority without obtaining the election snapshot or the checkpoint evidence for every epoch. A validator installing the successor must also verify the boundary state and the proof of finality (Sec.~\ref{sec:handoff-finality}).
 
 \section{Evidence}\label{app:gov-evidence}
 
-The evidence contract checks the network, signing domain, epoch, key and exposure against the authenticated assignment in effect at the time of the alleged offence. Reserving a lot for an assignment that never took effect does not make the owner liable for votes under that assignment. The historical keys and exposures must remain available until all related deadlines have passed and all cases have been settled, even if the keys have been removed from the cache used for ordinary certificate verification.
+The evidence contract checks the network, signing domain, epoch, key and exposure against the authenticated assignment in effect at the time of the alleged offence. Reserving a lot for an assignment that never took effect does not make the owner liable for votes under that assignment. The custody contract must retain the exposures until all related deadlines have passed and all cases have been settled. The verification keys remain part of the signed history after that time.
 
 \paragraph*{Equivocation.}
 To establish equivocation, the evidence contract verifies two distinct canonical root vote statements signed by the same key for the same voting epoch and round. It uses the authenticated round in which the validator voted. A vote can refer to an earlier commit round or make no commitment at all.
@@ -210,7 +197,7 @@ The state field of each successor UTB entry contains one 32-byte hash. To comput
 
 \begin{enumerate}
  \item The first group contains the domain and version of the checkpoint format, the network identifier, the hash of the predecessor entry body and the numbers of the outgoing and incoming epochs.
- \item The second group contains the round in which the BFT Core ordered the handoff, the activation round, the hash of the committed change record and the Unicity Tree root at the handoff.
+ \item The second group contains the round in which the Consensus Layer ordered the handoff, the activation round, the hash of the committed change record and the Unicity Tree root at the handoff.
  \item The third group contains the EVM partition and shard identifiers, the hash of the shard configuration at the handoff and the four fields $(n,h_b,h,t)$ of the last certified block's input record. Here $t$ is the certified reference time. The verifier obtains the EVM height and block timestamp from the header.
 \end{enumerate}
 

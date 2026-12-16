@@ -1,6 +1,6 @@
 \chapter{Governance and Authority}
 
-The \emph{Governance Body}\index{Governance Body} determines validator assignments, partition configurations and economic policy. The BFT Core certifies the resulting state on the enshrined EVM (Chapter~\ref{ch:evm}). A single on-chain validator registry $\mathcal G$ records validator identities, the active election rule, proposed changes and the last assignment acknowledged by the BFT Core. The election contract proposes the next assignment, but validators gain or lose voting authority only when the BFT Core commits the change at an epoch boundary. Anyone may relay the proofs of these decisions, so the protocol requires no coordinator service.
+The \emph{Governance Body}\index{Governance Body} determines validator assignments, partition configurations and economic policy. The Consensus Layer certifies the resulting state on the enshrined EVM (Chapter~\ref{ch:evm}). A single on-chain validator registry $\mathcal G$ records validator identities, the active election rule, proposed changes and the last assignment acknowledged by the EVM. The election contract proposes the next assignment, but validators gain or lose voting authority only when the Consensus Layer installs the certified successor. Anyone may relay the proofs of these decisions, so the protocol requires no coordinator service.
 
 \section{Information Flows}\label{sec:gov-flows}
 
@@ -70,7 +70,7 @@ At either transition in Fig.~\ref{fi:gov-modes}, the registry verifies that the 
 
 \chapter{Validator Assignments}\label{sec:gov-pos}
 
-A validator $\nu$ is one entity operating a BFT Core node and its paired EVM node. The owner authorizes a record that associates the validator's stable identity with the owner, the distinct signing keys and node identifiers of the two nodes, and the payee who receives the operator's rewards. Before selection, each signer proves possession of the key for that record and deployment. The same key cannot serve different identities, roles or root histories.
+A logical validator $\nu$ performs the Consensus and EVM roles described in Sec.~\ref{sec:evm-participants}. The owner authorizes a record that associates the validator's stable identity with the owner, the distinct signing keys and node identifiers for the two roles, and the payee who receives the operator's rewards. Before selection, each signer proves possession of the key for that record and deployment. The same key cannot serve different identities, roles or root histories.
 
 When an owner deposits UCT as collateral, the custody contract associates the resulting bonded position with a withdrawal authority. This authority can claim the remaining principal after retirement once the conditions for release have been met. Each nomination uses a fresh sequence number to prevent reuse of an earlier authorization. A change of withdrawal authority requires the current authority's consent and the successor's acceptance.
 
@@ -96,16 +96,16 @@ When an owner deposits UCT as collateral, the custody contract associates the re
            (o) edge node[above] {maturity} (w)
            (w) edge node[above] {claim} (p);
 \end{tikzpicture}
-\caption{Joining and leaving the BFT Core. The last two edges apply to bonded funds. An incumbent retained at a handoff stays active.}\label{fi:gov-lifecycle}
+\caption{Joining and leaving the Consensus Layer. The last two edges apply to bonded funds. An incumbent retained at a handoff stays active.}\label{fi:gov-lifecycle}
 \end{figure}
 
 When an owner registers a validator, the registry records its identity and keys. The validator must also consent to serve and meet the current eligibility requirements before the election contract can select it. For each validator it selects, the contract records the keys, node identifiers, payee, voting weight and collateral reserved for the proposed assignment.
 
 If an election attempt fails, the custody contract releases the reservations for that attempt only after it verifies the record of rejection or cancellation. If the same deposit also backs another assignment, the contract keeps it reserved for that assignment. The election contract checks the validator's eligibility again at the next election.
 
-Registering a validator or selecting it for a proposed assignment does not authorize it to vote. Before casting its first vote, the validator must verify that the BFT Core has put the assignment into effect. It must also synchronize its local state with the certified state it will extend. It may start this process from an authenticated checkpoint.
+Registering a validator or selecting it for a proposed assignment does not authorize it to vote. Before casting its first vote, the validator must verify that the Consensus Layer has put the assignment into effect. It must also synchronize its local state with the certified state it will extend. It may start this process from an authenticated checkpoint.
 
-A validator that requests an exit must continue to perform its current duties until the handoff. Under PoS, once the owner requests retirement, the custody contract accepts no further deposits for that position and the election contract excludes it from ordinary selection. A validator can also lose its place at an election without requesting retirement. In both cases the validator ceases to serve when the BFT Core installs a successor assignment that omits it.
+A validator that requests an exit must continue to perform its current duties until the handoff. Under PoS, once the owner requests retirement, the custody contract accepts no further deposits for that position and the election contract excludes it from ordinary selection. A validator can also lose its place at an election without requesting retirement. In both cases the validator ceases to serve when the Consensus Layer installs a successor assignment that omits it.
 
 Validators who continue to serve must use the keys and node identifiers in the successor assignment from that point onward. Changing keys does not transfer responsibility for earlier votes or change who is entitled to earlier rewards. Even an applicant who bonded funds but never served must obtain an authenticated retirement record before withdrawing them (Sec.~\ref{sec:gov-invariants}).
 
@@ -134,17 +134,11 @@ For the installed assignment $\mathcal V_e$ let
  k_e=\lfloor 2W_e/3\rfloor+1,\qquad
  k^\mathsf{EVM}_e=\lfloor W_e/2\rfloor+1 .
 \]
-A BFT Core quorum requires weight $k_e$. The paired EVM shard uses the same validators and weights, with threshold $k^\mathsf{EVM}_e$ for execution attestations. In both cases the verifier counts each authorized signer once and computes the threshold from the full weight of the assignment. Aggregator shards have separate assignments in which each validator has unit weight.
+A quorum of Consensus validators requires weight $k_e$. The paired EVM shard uses the same logical validators and weights, with threshold $k^\mathsf{EVM}_e$ for execution attestations. In both roles the verifier counts each authorized signer once and computes the threshold from the full weight of the assignment. Aggregator shards have separate assignments in which each validator has unit weight.
 
-\begin{ruledef*}{Assignment Safety} \\
- Assume that Byzantine validators hold strictly less than $W_e/3$ of the weight in each installed assignment. Even if they withhold signatures, equivocate or send arbitrary messages, the protocol must allow each step to proceed without unanimous consent. In particular, validators use the proofs of key possession already recorded for the selected bindings. Checking inputs cannot establish that the participants will behave honestly.
-\end{ruledef*}
+The election contract selects the proposed members. The outgoing committee verifies the certified result and commits the handoff under the rules of Sec.~\ref{sec:bft-epoch-change}. The custody contract keeps the collateral reserved while the decision is pending. Neither a timeout nor a validator's local clock authorizes a change of committee.
 
-Two root quorums in the same epoch intersect in weight at least $2k_e-W_e>W_e/3$. The intersection must therefore include an honest validator. Since honest validators cannot commit to incompatible successors of the same predecessor, two such successors cannot both be committed. The honest validators alone have enough weight to reach $k_e$. Both arguments depend on the assigned voting weights, independently of the number of identities or the distribution of unassigned stake.
-
-The BFT Core checks the certified registry result and the transition conditions of Appendix~\ref{app:gov-trust-base}. Until it commits the handoff, the incumbent committee retains voting authority and the custody contract keeps its collateral reserved. Neither a timeout nor the passage of time on a validator's local clock authorizes a change of committee.
-
-The signed Unicity Trust Base records the boundary and the authenticated EVM checkpoint. The BFT Core and paired EVM assignments change together. Once the switch takes effect, validators must cease signing for the retired assignment. Acknowledgement, retirement and recovery must therefore be possible without any new signature from the retired quorum.
+The outgoing committee signs the successor entry in the Unicity Trust Base only after the handoff is final. At the switch, the Consensus Layer and paired EVM assignments change together. Validators must cease signing for the retired assignment. Acknowledgement, retirement and recovery must be possible without any further signature from the retired committee.
 
 \chapter{Tokenomics}
 
@@ -257,7 +251,7 @@ Fields 2 and 3 are absent for a record addressing the BFT Core. A validator lose
 
 If a shard or partition stops operating at the start of an epoch, the corresponding record has empty validator and quorum fields ($\{\nu, b_\nu\}_e = \bot \land k_e = \bot$). At all other times these fields are present.
 
-The Epoch Switching Condition for the BFT Core is the committed handoff of Sec.~\ref{sec:gov-trust-base}. A proposed root round is only an earliest activation bound. Shard switching is authorized by its committed technical record and assignment, not inferred from a local root clock.
+The switching condition $\varphi_e$ for the Consensus Layer requires the finalized handoff and signed entry of Sec.~\ref{sec:handoff-finality}. A proposed root round gives only an earliest activation bound. A shard validator checks the authenticated technical record and assignment to determine when its authority changes.
 
 The BFT Core and paired EVM shard use the quorum weights of Sec.~\ref{sec:gov-trust-base}. An aggregator shard requires a strict majority of its assigned identities. For the BFT Core, the identifiers and weights in Table~\ref{ta:var} come from the authenticated member records of Appendix~\ref{app:gov-candidate}. The EVM assignment uses the corresponding keys of the paired nodes (Sec.~\ref{sec:evm-validators}).
 

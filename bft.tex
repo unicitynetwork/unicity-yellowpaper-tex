@@ -406,10 +406,10 @@ More specifically,
         uc.IR.h = uc'.IR.h \Rightarrow &\; uc.IR.h' = uc'.IR.h'  \\
                             &\lor uc.IR.h' = uc.IR.h \lor uc'.IR.h' = uc'.IR.h\\
         uc.IR.n = uc'.IR.n+1 \Rightarrow &\; uc.IR.h'  = uc'.IR.h\\
-        uc.IR.n < uc'.IR.n \Rightarrow &\; uc.C^\mathsf{r}.n < uc'.C^\mathsf{r}.n
+        uc.IR.n < uc'.IR.n \Rightarrow &\; (uc.C^\mathsf{r}.e_r,uc.C^\mathsf{r}.n_r) < (uc'.C^\mathsf{r}.e_r,uc'.C^\mathsf{r}.n_r)
         \end{align*}
         On failing any of these checks, an equivocation proof must be logged with all necessary evidence.
-  \item UC round number and epoch number can not decrement.
+  \item The validator compares the seal epoch and round in that order. Before treating a repeated record as a timeout, it checks whether the certificate is evidence of an epoch change (Sec.~\ref{sec:epoch-seals}).
   \item On unexpected case where there is no pending round certification request, recovery is initiated, unless the state is already up-to-date with the UC.
   \item Alternatively, if UC certifies the pending round certification request then round is finalized.
   \item Alternatively, if UC certifies the round whose pending proposal tried to extend (`repeat UC') then state is rolled back to the previous state.
@@ -695,7 +695,7 @@ This section extends Sec.~\ref{certification-response}, \nameref{certification-r
 
 CReS is asynchronous response (in the sense of data flow) to Certification Request (CR); there may be many CReS responses to one client request. $\mathsf{TE}$ stands for \nameref{technical-record}, sent from the BFT Core to aggregation layer nodes. Valid if $UC.h_t = h(\mathsf{TE})$. A response can additionally carry the partition view defined in Sec.~\ref{sec:partition-view}; its presence does not change the certified technical record or require a response for every leaf in the view.
 
-Optional field RootTrustBaseEntry indicates, that UTB $\mathcal{T}$ have changed, e.g., have grown by the provided entry.
+The optional trust-base entry allows the client to extend its authenticated history after checking the predecessor and signatures (Sec.~\ref{protocol-get-trust-base}).
 
 \textbf{Message}: $\langle \texttt{CReS} \mid \alpha, \beta, \sigma, \mathsf{TE}; UC, [\textsf{RootTrustBaseEntry}]\rangle$
 
@@ -744,11 +744,7 @@ If 2nd number is missing then return everything till head. It is possible, that 
 
 \subsection{Protocol GetTrustBase -- Unicity Trust Base Distribution}\label{protocol-get-trust-base}
 
-The Unicity Trust Base is a chain of records, one per epoch, containing the BFT Core validator set configuration and forming a verifiable root of trust. This protocol allows nodes to obtain Trust Base entries for a specified epoch range.
-
-Each Trust Base entry describes the validators, effective weights and quorum requirements for one epoch. Each entry after genesis includes the hash of its predecessor and signatures from the preceding epoch's validators. Starting with an authentic base entry, a verifier can check the hashes and signatures of each successive entry.
-
-Nodes request Trust Base entries by specifying an epoch range. The response includes all entries from the starting epoch up to (and including) the ending epoch, or up to the latest available entry if no ending epoch is specified.
+Consensus validators provide the signed Unicity Trust Base history to clients. A client requests the entries for a range of epochs, including both endpoints. If the client omits the upper bound, the response extends through the latest available entry.
 
 \textbf{Query}: $\langle \texttt{GetTrustBase} \mid \alpha, e_1, [e_2] \rangle$
 
@@ -763,27 +759,11 @@ where:
 
 where $\mathcal{T} = \langle T_{e_1}, T_{e_1+1}, \ldots, T_{e_2} \rangle$ is a sequence of Trust Base entries.
 
-Each Trust Base entry $T_e$ (for epoch $e$) is a tuple:
+Each entry $T_e$ has the fields of Table~\ref{ta:t-drc}. The client starts from an independently authenticated entry and checks every link. For consecutive entries $T_e,T_{e+1}$, the client checks that the network is unchanged and that the epoch number increases by one. It also checks the predecessor field
 \[
-T_e = (\alpha, e, n_e, \{\nu, b_\nu\}_e, k_e, r, h_{\mathsf{cr}}, h_{e-1}, s_{e-1})
+ T_{e+1}.h_e=H(\overline T_e),
 \]
-as defined in Table~\ref{ta:t-drc}.
-
-If the ending epoch $e_2$ is omitted, the response includes all entries from $e_1$ up to the latest committed epoch. If the requesting node specifies an epoch range beyond what is currently available, the response includes entries up to the latest committed epoch only.
-
-\textbf{Verification}: Upon receiving Trust Base entries, the requester must verify the chain:
-\begin{enumerate}
-	\item Verify that the first entry $T_{e_1}$ connects to an already-authenticated Trust Base entry (either the genesis entry or a previously verified entry)
-	\item For each subsequent entry $T_{e_{i+1}}$, verify:
-	\begin{enumerate}
-		\item $h_{e_i} = H(T_{e_i})$ (hash chain linkage)
-		\item Signature $s_{e_i}$ is valid over $T_{e_{i+1}}$ using validator set from epoch $e_i$
-		\item Epoch numbers increment correctly: $T_{e_{i+1}}.e = T_{e_i}.e + 1$
-	\end{enumerate}
-\end{enumerate}
-
-This protocol is provided by all active BFT Core validators. Validators maintain the complete Trust Base chain from genesis and serve requests for any epoch range. The protocol supports both initial synchronization (requesting from genesis) and incremental updates (requesting only recent epochs).
-
+where the bar denotes the body without signatures. The client verifies that distinct members of $\mathcal V_e$ with total weight at least $k_e$ signed $\overline T_{e+1}$. The client must reject gaps, conflicting entries and changes to the network identifier. Section~\ref{sec:ddrc} specifies how clients use the resulting history.
 
 \chapter{BFT Core State Machine}\label{bft-core}
 
@@ -1276,7 +1256,7 @@ The concepts used in this specification map to the concepts used in the HotStuff
   \item[State Authenticator:] State is identified by the root hash of Unicity Tree.
   \item[Block Proposal:] List of changes to Input Records, with justifications; or a proposal to switch epochs.
   \item[Block:] There are no (explicit) blocks. The set of Input Records can be seen as the cumulative state after applying all previous (virtual) blocks. Unicity Certificates are propagated downstream to shards where they could be saved as part of shard blocks. Validator implementation is encouraged to produce an audit log with all the block proposal payloads.
-  \item[Blockchain:] There is no such thing as the BFT Core Blockchain. However, Unicity Trust Base is somewhat blockchain-like: it gets a new entry added once per BFT Core epoch, and similarly to block headers, it can be interpreted as the Root of Trust.
+  \item[Unicity Trust Base] Each handoff extends the signed history by one entry identifying the successor assignment (Sec.~\ref{sec:bft-epoch-change}).
 \end{description}
 
 \subsubsection{Round Pipeline}
@@ -1307,412 +1287,194 @@ For a given assignment and round, all validators determine the same leader using
 
 \chapter{Dynamic System}
 
-This section describes mechanisms making Unicity a dynamic system, by re-configuring partitions, shards and the BFT Core on the fly during execution. This introduces \emph{epochs}\index{epoch} -- time periods where the configuration is stable. Configuration changes are executed at the switch of epoch. Partitions, shards and the BFT Core are not synchronized with each other, they have independent rounds and epochs.
+An \emph{epoch}\index{epoch} is a sequence of rounds for which the validator assignment and the rules of validation remain fixed. A \emph{handoff}\index{epoch handoff} is the transfer of authority from one assignment to its successor. It determines both who may certify the next change of state and which state those validators must extend.
 
-Also, the changing nature of some global data structures is discussed below.
+\section{Consensus Layer Epoch Change}\label{sec:bft-epoch-change}
 
-\section{Configuration Changes}
+Let $\mathcal V_e$ denote the outgoing committee and $T_e$ its entry in the Unicity Trust Base (UTB). Write $\overline{T}_e$ for the body of the entry without its signatures and $h_e=H(\overline{T}_e)$ for its identifier. The entry specifies the first round $n_e$ of the epoch, the verification keys, the effective voting weights and the quorum threshold (Table~\ref{ta:t-drc}).
 
-Table~\ref{ta:when-epoch} provides a non-exhaustive list of configuration changes and the event synchronizing the change.
+Each logical validator performs two roles with separate keys and the same weight, one on the Consensus Layer and one on the enshrined EVM partition (Sec.~\ref{sec:evm-participants}). For a set $S$ of distinct authorized signers let
+\[
+ w_e(S)=\sum_{\nu\in S\cap\mathcal V_e} b_\nu,\qquad
+ W_e=w_e(\mathcal V_e),\qquad
+ k_e=\lfloor 2W_e/3\rfloor+1,\qquad
+ k^\mathsf{EVM}_e=\lfloor W_e/2\rfloor+1 .
+\]
+Each verifier uses the full assignment for the decision in question. A verifier must include the weight of an absent member when computing each threshold. The verifier counts a signature only for the role, network, epoch and statement for which the member signed it.
 
-\begin{table}[!htbp]
-	\begin{center}
-		\caption{Synchronizing configuration changes.}\label{ta:when-epoch}
-		\begin{tabular}{|p{0.7cm}|p{9cm}|p{2cm}|p{2.3cm}|}\hline
-			No & Change                                     & RP epoch  & Shard epoch       \\\hline\hline
-			1. & Adding, removing aggregation layer nodes          &        & \checkmark\\\hline
-			2. & Adding, removing BFT Core validators & \checkmark &       \\\hline
-			3. & Communication address change of validators &         &       \\\hline
-			4. & Splitting (sharding) shards                &         & \checkmark \\\hline
-			5. & Adding, removing partitions                &         & \checkmark \\\hline
-			6. & RP's globally visible data structure changes (also increments versions of $\mathcal{T}$, $C^\mathtt{r}$, see Sec~\ref{sec:rp-versions})
-                                                      & \checkmark & \\\hline
-			7. & RP's operation rules          & \checkmark & \\\hline
-			8. & Shard's data structure version changes resulting in changes in log content &         & \checkmark \\\hline
-			9. & Shard's data structure version changes resulting in changes in proofs &         & \checkmark \\\hline
-			10. & Changes in validation algorithms (ledger rules) &         & \checkmark      \\\hline
+For weighted assignments, both quorum certificates and timeout certificates require weight $k_e$. In the pacemaker of Sec.~\ref{sec:pacemaker}, a validator may relay a timeout on the strength of other validators' timeout messages only if their combined weight exceeds $W_e-k_e$. This prevents the tolerated faulty minority from triggering the relay on its own.
 
-		\end{tabular}
-	\end{center}
-\end{table}
+\subsection{Inputs and readiness}
 
-Adding and removing of validators may incur changes in the respective quorum sizes. Communication layer changes are entirely handled by the communication layer. By ``adding or removing a validator'' we mean a change in actively participating validator identifier sets.
+When ordinary progress and certified time reach the election thresholds, the election contract determines a candidate $c$ (Sec.~\ref{sec:gov-election}). A scheduled change of the validation rules can also require a new epoch even when the committee remains the same. The change record specifies which version of the rules the successor must apply. In either case the outgoing Consensus validators verify the authority for the change, the configuration that will apply and the earliest permitted activation round $A_{\min}$. A change of communication address alone leaves the assignment unchanged.
 
-\section{BFT Core Epoch Change}\label{sec:bft-epoch-change}
+For an election, the outgoing validators check the registry proof against the state root of the certified EVM block. They verify the predecessor $h_e$, election attempt $j$, ordered membership, key bindings, reserved collateral and continuity conditions of Appendix~\ref{app:gov-candidate}. They recompute the proposed weights and both thresholds. When a scheduled rule requires a separate declaration of support, they must verify support from more than two thirds of the voting weight of the last assignment acknowledged by the EVM. A proposed configuration that the validators cannot install under the agreed protocol rules is inadmissible.
 
-For an enshrined governance deployment, the committed handoff of Sec.~\ref{sec:gov-trust-base} refines the generic procedure below. A candidate supplies election output and an earliest activation bound. Its actual activation, frozen state summary and next governance-shard assignment are agreed by root consensus. Configuration API delivery or local round passage cannot independently activate it. Old and new assignments cannot both authorize an extension after the handoff boundary.
+\paragraph*{Incoming committee.}
+Before the outgoing committee prepares an ordinary handoff, each proposed member that is ready signs a declaration with the key assigned to its Consensus role. The declaration identifies the network and genesis, protocol rules, predecessor, handoff attempt, candidate and proposed configuration. The member first checks the signed history through the predecessor and confirms that its Consensus validator and EVM Engine API protocol adapter can use that configuration with the paired EVM Execution node. The declaration covers the proposed configuration. The outgoing committee will determine the last certified EVM block during preparation.
 
+Let $S$ be the proposed members whose declarations the outgoing validators have verified, and $S_\mathsf{EVM}$ their corresponding identities in the proposed EVM assignment. The outgoing validators require
+\[
+ w_{e+1}(S)\ge k_{e+1},\qquad
+ w^\mathsf{EVM}_{e+1}(S_\mathsf{EVM})\ge k^\mathsf{EVM}_{e+1},
+\]
+where the second sum uses the weights of the paired identities. These are two checks on the same declarations. An independent aggregator shard contributes to neither sum. A declaration gives no authority to vote and makes no claim about the state at the eventual boundary. The validators use the consent and proofs of key possession recorded at registration, so the election does not require a fresh signature from every member.
 
-In order to facilitate a dynamic, responsive BFT Core, it is necessary to adjust its parameters on the fly. In particular, it is necessary to add new validators and retire some existing ones to maintain a healthy validator set, due to changing requirements and operating conditions.
+\subsection{Handoff states}\label{sec:handoff-states}
 
-The configuration can be changed once per epoch. The source information comes from an Governance Process whose output is change records called Validator Assignment Records.
-
-Any BFT Core protocol leader can initiate an epoch change, given it has received the change record. The procedure works as follows:
-
-\begin{enumerate}
-  \item The leader produces a proposal where the usual payload is replaced by the Change Request justifying the increment of Epoch (Table~\ref{ta:rc-ecr});
-  \item Validators who approve the epoch change continue with execution flow and do not include usual payload until the epoch change proposal gets committed.
-  \item Next round after committing an epoch change is the first round of this epoch: Epoch in BlockData is incremented; and execution continues by the updated set of validators.
-\end{enumerate}
-
-\begin{table}[!htbp]
-	\begin{center}
-		\caption{BFT Core Epoch Change Request.}\label{ta:rc-ecr}
-		\begin{tabular}{|p{0.5cm}|p{8cm}|p{1.7cm}|p{3.5cm}|}\hline
-			No & Field                          & Notation  & Type                  \\\hline\hline
-			1. & Epoch number                   & $e$       & $\uint{64}$           \\\hline
-			2. & Validator identifiers and weights& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \}$  \\\hline
-			3. & Quorum size (Voting power)     & $k_e$     & $\uint{64}$           \\\hline
-			4. & Hash of state summary          & $r$       & $\hashtype$          \\\hline
-			5. & Hash of Change Record         & $h_{\mathsf{cr}}$ & $\hashtype$ \\\hline
-			6. & Hash of the previous record    & $h_{e-1}$ & $\hashtype$          \\\hline
-			7. & (attached) Change Record      &           &   \\\hline
-		\end{tabular}
-	\end{center}
-\end{table}
-
-Fields 1, 2, 3 are copied from the Validator Assignment Records. The change record is a ``justification'': it is used as helper data for validators, but not included into the finalized record and resulting entry in the Unicity Trust Base. An implementation may choose to rely on alternative channels for distributing change records.
-
-BFT Core's epoch change updates the Unicity Trust Base. On record-oriented Unicity Trust Base, the new record becomes part of Root Validator's state (see section~\ref{sec:ddrc}); and the new record gets propagated to Shard validators together with the next Unicity Certificate, as an extra field of the UCResp message.
-
-\begin{ruledef*}{BFT Core Epoch Change} \\
-  For every proof, the Epoch Number in its Unicity Certificate's Unicity Seal must point to the entry in Unicity Trust Base which can be used for this proof's verification.
-\end{ruledef*}
-
-Validators must not execute invalid change records and approve proposals with invalid Change Requests. Instead, the latest valid change record must be used, whenever available; skipping over of some if necessary.
-
-
-\section{Shard Epoch Change}
-
-For the enshrined EVM shard, the root handoff records the last certified execution parent and drains or cancels outstanding old-assignment proposals before authorizing a successor. The EVM imports this acknowledgement before its next user transactions (Sec.~\ref{sec:evm-validators}). This does not synchronize ordinary root and shard rounds or change unrelated aggregator assignments.
-
-
-Shard Epoch Change is triggered by the BFT Core, by incrementing the Epoch number field in Technical Record, returned with a UC.
-
-The next shard round after finalizing a round with UC with incremented Epoch value is processed according to the configuration of the next epoch. Leader and validators are selected according to next epoch configuration.
-
-\begin{ruledef*}{Shard Epoch Change} \\
-  UC with incremented Epoch number in IR can be extended by a quorum of validators of the next epoch.
-\end{ruledef*}
-
-\section{Controlling Shard Epochs}
-
-BFT Core triggers shard epoch changes. This happens in the following steps:
-
-\begin{enumerate}
-  \item BFT Core validators obtain the Change Record for the next epoch of a shard.
-  \item If a BFT Core Leader includes an Input Record Change Request of a shard into a proposal and there is a pending epoch change of this shard, then the Change Record is included to the Request.
-  \item Presence of Change Record is the signal that Epoch should be incremented. Included Change Record decision is validated, and if valid then epoch number in Technical Record (TE) is incremented. All other IR, TE changes are validated and applied as well.
-  \item IR, TE-s get certified.
-  \item New CReS message is returned to the shard.
-  \item Shard's configuration is updated: quorum size (voting power needed for consensus), list of validators. This changes BFT Core's validation rules: the next Certification Request must be presented by a valid quorum of next epoch's aggregation shard nodes.
-\end{enumerate}
-
-\begin{ruledef*}{Shard Epoch Change Control} \\
-  If a shard's state is certified by a UC with incremented Epoch number in certified TE, then the next shard round's requests get validated by the new epoch's configuration.
-\end{ruledef*}
-
-For the clarity of presentation, epoch handling is not present in the provided pseudocode. It supports the lower layer functionality of dynamic configuration changes.
-
-
-\section{Validator's life cycle}
-
-This section describes epoch changes from the viewpoint of an individual node, in particular, how a node joins and leaves shards.
-
-Node accepts configuration updates through the Config API. The message is a set of change records, one per epoch. The records should cover the range from node's view of the current epoch to the epoch where node's status changes. The possible status changes (in respect to the current factual state of the node) are covered below.
-
-It is assumed that the node have made itself already findable via the node discovery service.
-
-\subsection{Shard Validator, joining} \label{sec:shard-node-joining}
-
-Initially, a shard node is not an active validator. It receives a configuration message which indicates, that starting from epoch $e_{\beta, \sigma}$, this node is a validator in shard $\sigma$ of partition $\beta$. Following procedure is executed:
-
-\begin{shaded}
-  \begin{enumerate}[nosep]
-    \item Reset \\
-          Clean up state and storage, unless already synchronized to the required shard
-    \item Start accepting proposals \\
-          On incoming proposal message:
-          \begin{itemize}[nosep]
-            \item Extract the UC and update the last known UC if newer
-          \end{itemize}
-    \item Start accepting client requests \\
-          On incoming client transaction:
-          \begin{itemize}[nosep]
-            \item If it is possible to determine the leader then forward client requests to the leader.
-            \item Reject otherwise.
-          \end{itemize}
-    \item Obtain the latest UC for the shard $(\beta, \sigma)$ from the BFT Core.
-    \item Launch recovery if behind
-    \item Subscribe to log feed of the shard $(\beta, \sigma)$.\\
-          On arrival of a new block of inputs:
-          \begin{itemize}[nosep]
-            \item Verify the inputs, apply the inputs to state and store in ledger
-            \item If block's UC indicates that the expected epoch arrives:
-            \begin{itemize}[nosep]
-                \item Starting from the next round, this node is full validator
-                \item Execution and message handling continues as a full validator
-            \end{itemize}
-          \end{itemize}
-  \end{enumerate}
-\end{shaded}
-
-If the input block log streaming protocol is not available the procedure is as follows:
-
-\begin{shaded}
-  \begin{enumerate}[nosep]
-    \item Reset \\
-          Clean up state and storage, unless already synchronized to the required shard
-    \item Start accepting proposals \\
-          On incoming proposal message:
-          \begin{itemize}[nosep]
-            \item Extract the UC and update the last known UC if newer
-          \end{itemize}
-    \item Start accepting client requests \\
-          On incoming client transaction:
-          \begin{itemize}[nosep]
-            \item If it is possible to determine the leader then forward client requests to the leader.
-            \item Reject otherwise.
-          \end{itemize}
-    \item \textbf{loop:}
-    \begin{itemize}[nosep]
-      \item Obtain the latest UC from the BFT Core
-      \item Launch recovery if the node is behind
-      \item If the UC indicates that the epoch where node is a full validator have started:
-      \begin{itemize}[nosep]
-        \item this node is now a full validator,
-        \item exit loop.
-      \end{itemize}
-    \end{itemize}
-  \end{enumerate}
-\end{shaded}
-
-The state graph is depicted at Figure~\ref{fi:node-state-graph}.
+Figure~\ref{fi:epoch-handoff} shows how authority passes between committees. The Consensus Layer records the phase of the handoff, the predecessor and the attempt number in a control record authenticated by the Unicity Tree. Before voting, a Consensus validator checks the state of the proposal's parent on that branch. If the validator lacks the parent or any required proof, it must obtain and verify the missing data before voting. For each predecessor the protocol permits one pending attempt at a time. Its number $i$ distinguishes attempts to install a successor even when the election result is unchanged.
 
 \begin{figure}[!htbp]
-	\begin{center}
-    \begin{tikzpicture}[node distance=3cm]
-      \tikzset{every node/.append style={font=\tiny}}
-      \node[state, initial, accepting] (q1)  {free};
-      \node[state, right of=q1] (q2) {staked};
-      \node[state, right of=q2] (q3) {pooled};
-      \node[state, right of=q3] (q4) {assigned};
-      \node[state, right of=q4] (q5) {active};
-      \path[->] (q1) edge [bend left] node [above]  {staking proof} (q2)
-                (q2) edge [bend left] node [below]  {unstaking tx}  (q1)
-                (q2) edge             node [above]  {joining tx}    (q3)
-                (q3) edge             node [below, label={[align=left]change \\ record}] {} (q4)
-                (q4) edge             node [below, label={[align=left]joining \\ epoch}] {} (q5)
-                     edge [loop above] node         {synchronize} ()
-                (q5) edge [loop above, dashed] node {unassign tx} ()
-                     edge [bend left] node [above]  {leaving epoch} (q2);
-    \end{tikzpicture}
-    \caption{Node state graph (node's view)}\label{fi:node-state-graph}
-  \end{center}
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+ \node[state] (e) at (0,0) {epoch $e$};
+ \node[state] (p) at (5.4,0) {prepared};
+ \node[state] (f) at (10.8,0) {endorsed};
+ \node[state] (h) at (10.8,-3.1) {final};
+ \node[state] (a) at (5.4,-3.1) {epoch $e+1$};
+ \node[state] (b) at (0,-3.1) {acknowledged};
+ \path[->] (e) edge node[above] {prepare} (p)
+           (p) edge node[above] {freeze} (f)
+               edge[bend left=27] node[below] {lapse or abort} (e)
+           (f) edge[bend right=29] node[above] {abort} (e)
+               edge node[right] {commit} (h)
+           (h) edge node[above] {endorse $T_{e+1}$} node[below] {and switch} (a)
+           (a) edge node[above] {certify EVM block} (b);
+\end{tikzpicture}
+\caption{The committee may cancel a prepared or endorsed proposal. The outgoing committee endorses the configuration at the freeze and the successor entry after finality.}\label{fi:epoch-handoff}
 \end{figure}
 
-\subsection{Shard Node, leaving}
+\paragraph*{Prepare.}
+The leader proposes the verified change and supplies the evidence of readiness. An ordinary handoff requires a certified EVM block and acknowledgement of the preceding assignment. At the preparation round $r_P$, Consensus validators determine the last certified EVM block $P$ from the state of that branch. They verify the registry result and the proofs of its continued validity against the state root of $P$. They record the hash of $P$ with the predecessor, attempt and proposed configuration. From this point they refuse all changes to the EVM shard record, including those due to timeouts. Other shards may continue to obtain certificates. The proposer cannot substitute an earlier block for $P$.
 
-If the node is an active validator and it receives indication that from an epoch $e$ this node is not any more a member of shard $(\beta, \sigma)$, then the following procedure is executed:
+\paragraph*{Freeze.}
+Only after preparation is committed may outgoing validators sign an endorsement of the proposal bound to $P$. They check that the registry still identifies the same result at $P$, that the selected members remain eligible and that the required collateral remains reserved. The leader must present endorsements of total weight at least $k_e$ for the same predecessor, attempt, proposal, parent and proposed activation bound. The freeze records this agreement. The final state of the other shards and the actual activation round remain to be determined.
 
-\begin{shaded}
-  On receiving a UC indicating the expected epoch update:
-  \begin{enumerate}[nosep]
-    \item Starting from the next round, this node is not a validator.
-    \item Stop accepting proposals.
-    \item Stop accepting client request messages.
-    \item OK to reset the state.
-    \item Continue serving the log replication protocol; it is mandatory to retain the storage until the next quorum have committed at least one round.
-    \item OK to reset the log.
-  \end{enumerate}
-\end{shaded}
+\paragraph*{Commit.}
+Let $r_F$ be the freeze round and $r_H$ the round in which the leader proposes the final change record $\mathcal H$. Let $L$ and $N$ be the configured numbers of rounds allowed for ordering the freeze and the final record respectively, and let $\delta>0$ be the activation delay in rounds. Validators check
+\[
+ r_P<r_F\le r_P+L,\qquad r_F<r_H\le r_F+N,
+ \qquad A_{\min}\le r_P+L+\delta .
+\]
+The first round of the successor epoch is fixed by
+\[
+ n_{e+1}=\max(r_P+L+\delta,\,r_H+\delta).
+\]
+The record $\mathcal H$ binds the network, epoch $e$, predecessor assignment, attempt $i$, endorsed proposal and parent, $r_H$, $n_{e+1}$ and the hash of the successor EVM technical record. The leader cannot select a later start round.
 
-The node (more specifically the node operator) can initiate the leaving process by sending an ``unassign transaction'' to the Governance Body. Processing may take arbitrary time, and the unassignment may happen for other reasons as well. Validators are encouraged to not drop off without executing the unassignment process.
+Before voting for $\mathcal H$, each outgoing validator executes the proposal and derives the complete successor configuration from the resulting state. It checks which keys may certify the next request for every shard, including shards whose assignments continue unchanged. It derives the checkpoint commitment and the unsigned entry $\overline T_{e+1}$ using its verified $T_e$ (Appendix~\ref{app:evm-checkpoint}). The validator must reject a proposal for which these results cannot be derived consistently.
 
-Now, the node may submit a request to the Governance Body to be assigned again as an active node, possibly at another shard. The node is encouraged to keep its identity.
+\paragraph*{Cancellation.}
+If the freeze does not occur by $r_P+L$, preparation lapses. If the freeze occurs but the final record has not been ordered by $r_F+N$, the next proposal extending that state must abort the attempt. Before the applicable deadline the committee may also abort if an outgoing quorum signs a cancellation naming the predecessor, attempt and proposal. An abort takes effect only when consensus commits it. If the committee orders $\mathcal H$ by the deadline, it can establish finality later. The deadline never authorizes a validator to undo a committed decision.
 
-\begin{ruledef*}
-  Every Shard Node must ensure the availability of generated ledger until the next validator set takes over.
+After a lapse or committed abort, the incumbent committee resumes EVM certification. After the required interval for ordinary processing, the next preparation uses attempt $i+1$ and determines the parent again. No endorsement from the failed attempt applies to the new one. Neither a lapse nor an abort creates a UTB entry.
+
+\subsection{Finality and transfer of authority}\label{sec:handoff-finality}
+
+Let $R$ be the Unicity Tree root after executing the block containing $\mathcal H$. It commits to the control record for the handoff, the leader state and the states of all shards. The following restriction applies as soon as a validator encounters $\mathcal H$ in the ancestry of a proposal, even before the validator knows whether $\mathcal H$ is final.
+
+\begin{ruledef*}{Last State of an Epoch} \\
+ Every block in epoch $e$ descending from the block that contains $\mathcal H$ must have an empty payload and preserve $R$. Consensus validators may advance consensus rounds to establish finality. They must reject any descendant in that epoch that changes a shard record, processes a timeout as a shard update, applies a scheduled change or replaces the handoff.
 \end{ruledef*}
 
-\subsection{Shard Node, ambiguous records}
+The outgoing validators establish finality by the ordinary commit rule of Sec.~\ref{sec:atomic-broadcast}. A verifier checks the quorum certificate for a vote in round $q+1$ committing the state $R$ of its parent at round $q\ge r_H$ in epoch $e$. It checks the network, signing epoch, quorum weight, signed rounds and timestamps. It verifies that the parent and child have the same state root $R$ and checks the path from the control record containing $\mathcal H$ to $R$. If a leader fails to deliver the first proof, a later pair of consecutive rounds can establish the same decision. Neither $q$ nor the time of delivery changes $r_H$ or $n_{e+1}$.
 
-If there is a double assignment before leaving then the validator must continue at the current shard. When eventually the validator gets dismissed, it must join according to the latest valid change record.
+\paragraph*{Endorsement of the successor.}
+Only after verifying finality may an outgoing validator sign $\overline T_{e+1}$. It recomputes the entry from the final record and state, checks it against its own derivation if it voted for that decision, and signs at most one successor body for $h_e$. The switch requires both the proof of finality and signatures of weight at least $k_e$ on that body. A client must verify the two statements separately when installing the handoff. The earlier endorsements of the proposed configuration cannot satisfy either check.
 
+\begin{ruledef*}{Retirement} \\
+ At the switch the outgoing committee ceases signing for epoch $e$. This prohibition includes proposals, votes, timeouts, shard requests and endorsements. A validator selected again must use the authority of the successor assignment. A validator that leaves may serve previously authenticated records. No step after the switch may require a new signature from the retired committee.
+\end{ruledef*}
 
-\subsection{BFT Core Membership}
+The outgoing validators must preserve the evidence needed to install the successor before relinquishing authority. Each validator must disable signing for the old epoch before enabling any successor duty. If installation is interrupted, the validator must retain that decision across restart and resume verification without reopening the old epoch.
 
-Figure~\ref{fi:gov-lifecycle} shows how a validator and its paired EVM node join and leave the committee. A joining node must verify the signed trust-base history, confirm that the new assignment has taken effect and synchronize with the certified state it will extend before it may vote. An announcement in a proposal does not establish that the committee has changed. A departing validator must continue to serve until the committed switch. It may still provide state to other nodes afterwards, but it must stop signing for the retired assignment.
+\paragraph*{First round of the successor.}
+The incoming validators verify both proofs, the complete committed state under $R$ and the signing conditions of Sec.~\ref{sec:evm-start}. They derive a common initial parent from the network, successor entry, final change record and $R$. This parent represents the certified state immediately before round $n_{e+1}$. It has no proposer and cannot itself be committed as a block or used to issue a Unicity Certificate. Its identity is independent of the signatures supplied and of the round $q$ used to prove finality.
 
-\section{Dynamic Data Structures}
+An incoming Consensus validator may now sign proposals, votes and timeouts in epoch $e+1$. The first proposal extends the initial parent. A validator must check the network, epoch, parent and justification of each proposal and preserve its signing decision before releasing its signature. Only certificates of epoch $e+1$ may advance the new consensus rounds. The first ordinary commit requires the usual consecutive rounds in the new epoch. A validator starting from a verified checkpoint may vote under the same conditions as one that has replayed the full history. In either case it must preserve its own prior votes and locks.
 
-\subsection{Versioning}\label{sec:rp-versions}
+\paragraph*{EVM acknowledgement.}
+In the first ordinary block of the new epoch, the incoming committee applies the successor configuration and technical record once, preserving the certified input record of $P$. The EVM Engine API protocol adapters verify the new authorization and use their EVM Execution nodes to extend $P$. The first block imports the handoff through the seal transaction before processing user transactions. The new assignment acknowledges the handoff when the Consensus Layer certifies that block. The contracts can now apply the change that the Consensus Layer has already authorized.
 
-The content of Unicity Seal and Unicity Trust Base\index{$\mathcal{T}$ (unicity trust base)}, globally used data structures across the Unicity Platform, depend on Distributed BFT Core implementation details. These data structures must be versioned to accommodate necessary iterative changes while the BFT Core implementation roadmap is being executed. That is, $\mathcal{T} = (v, \cdot)$ and $C^\mathsf{r} = (v, \cdot)$, where $v$ is the version number and the rest depends on the version. In the following sections, we assume that a section shares the same version number and it is omitted for brevity.
+\paragraph*{If acknowledgement is delayed.}
+If the original decision permits recovery, the current committee may propose the last assignment acknowledged by the EVM once for the same parent $P$. It must verify the identity of the unacknowledged assignment and an exact match of the earlier members, keys, weights, payees and exposures. Certification of the acknowledgement ends this option.
 
-Accordingly, the function $\mathsf{VerifyUnicitySeal}$ must be able to verify a recent subset of Unicity Seal versions, based on an authentic copy of the up-to-date Unicity Trust Base. This can be imagined as a wrapper, where the version number of input chooses the right implementation.
+This is a new handoff from epoch $e+1$ to $e+2$. The current committee verifies the prior authorization in place of new readiness declarations and checks the continuity limits for the new handoff. The committee of $e+1$ must still commit the new handoff and endorse its successor. The committee of $e$ signs nothing. Only the newly installed assignment may certify the block extending $P$, and the seal transaction must account for both transitions in order.
 
-\subsection{Evolving}
+\subsection{Safety and liveness}
 
-Unicity Trust Base itself evolves (e.g., new records are added, while format/version stays the same) when the BFT Core validator set changes. Every evolved copy of Unicity Trust Base is cryptographically verifiable based on an older authentic copy of the Unicity Trust Base.
+\begin{ruledef*}{Unique Successor} \\
+ For each authenticated $T_e$, at most one body $\overline T_{e+1}$ can be certified. Every honest validator that installs it begins with the same committed shard states. No two assignments can authorize different extensions of those states across the boundary.
+\end{ruledef*}
 
-We denote the initial, authentic\footnote{Authenticity is guaranteed by e.g., off-band verification of the Genesis Block and embedding the newest possible Unicity Trust Base into the verifier code during release management process, analogously to \emph{certificate pinning}.} Unicity Trust Base as $\mathcal{T}_\mathsf{base}$ and updated Unicity Trust Base as $\mathcal{T}$, and for each version of data structures define the function
+\begin{proof}
+Assume that signatures cannot be forged, that the commitments resist collisions and that Byzantine validators hold weight less than $W_e/3$ in each assignment. Honest validators preserve the voting and locking rules of the consensus protocol across restarts. For two outgoing quorums $S_1$ and $S_2$,
+\[
+ w_e(S_1\cap S_2)\ge w_e(S_1)+w_e(S_2)-W_e
+                  \ge 2k_e-W_e>W_e/3 .
+\]
+Thus the intersection includes an honest signer. By the safety of consensus within epoch $e$, incompatible branches cannot both commit. In particular a committed abort and a committed handoff for the same attempt are mutually exclusive. Once the handoff is committed, every descendant in epoch $e$ preserves $R$, so a later attempt cannot replace the decision.
 
-\[ \mathsf{VerifyUnicityTrustBase}_{\mathcal{T}_\mathsf{base}}(\mathcal{T})  \; .
-  \]
+Two different certified successor bodies would require an honest member of the intersection of their endorsing quorums to sign both for the same predecessor. The endorsement rule forbids this. The verified control record and checkpoint bind the successor to $R$. Every incoming validator checks that state before voting and derives the same initial parent. The outgoing committee cannot certify a change beyond $R$, and the incoming committee can extend only that state. Applying the same argument to each successor proves the claim for the entire history. The proof uses the intersection of two quorums within one epoch and requires no honest signer common to successive committees.
+\end{proof}
 
-For every supported version of proofs an implementation of $\mathsf{VerifyUnicitySeal}$ and the relevant Trust Base must be provided. Only the latest version of Unicity Trust Base can evolve.
+\paragraph*{Progress.}
+Assume the conditions for liveness of consensus within each epoch, including eventual synchrony and opportunities for honest leaders to propose. Assume that the required certified data become available and that the configured intervals permit the necessary messages and decisions after synchrony. For either assignment $a\in\{e,e+1\}$, let $f_a$ be the weight that is faulty or unavailable. If $f_a\le W_a-k_a$, then
+\[
+ W_a-f_a\ge k_a\ge k^\mathsf{EVM}_a .
+\]
+The remaining validators can therefore meet both thresholds without cooperation from the faulty validators. In particular, the protocol requires no additional unanimous approval of the keys, proposal or successor. A readiness declaration cannot guarantee later participation. Honest validators that missed preparation remain eligible to catch up and contribute to the first quorum of the new epoch.
 
-At the launch, the system is bootstrapped to a genesis state where the content of Unicity Trust Base, together with Genesis Blocks, are created via some off-chain social consensus process. The relevant data structures are the same, while references to previous states and signatures created by previous states are hard-coded to zero values.
+If preparation fails, lapse or abort allows ordinary processing to resume. Given an admissible candidate and a sufficiently long interval of timely communication and honest leadership, the committees can meet the deadlines for ordering the change. The outgoing committee can then finish the proof without changing $R$, even if the planned start round has passed. Once the proof, endorsement and state are available, the incoming validators can proceed independently.
 
+Loss of a required quorum or of the certified state can prevent progress. Even recovery of an unacknowledged assignment requires a quorum of the current committee. A delay cannot lower a threshold, reverse a final decision or restore the authority of the retired committee.
 
-\subsection{Monolithic, Static BFT Core}
+\section{Shard Epoch Change}\label{sec:shard-node-joining}
 
-We start with one BFT Core validator, which does not change (and can not change its keys).
+The epoch in a seal identifies the Consensus validators who could sign it. The epoch in a shard input record identifies the assignment that produced the recorded result. The authenticated technical record identifies the assignment that may extend it. The two shard epochs can differ at a handoff.
 
-\begin{itemize}
-  \item $\mathcal{T} = (\alpha, \mathsf{pk})$\,, \\
-  where $\alpha$ is the system identifier and $\mathsf{pk}$ is the public key of the BFT Core.
-  \item $C^\mathsf{r} = (\alpha, n_r, t_r, r_-, r; s)$\,, \\
-  as defined in the Platform Specification; $s$ is a digital signature created using BFT Core's secret key.
-\end{itemize}
+For the enshrined EVM, the handoff determines the changes to the paired roles. For an aggregator shard, the Consensus Layer applies the Validator Assignment Record of Sec.~\ref{sec:gov-validator-assignment} at the prescribed boundary and certifies the next technical record. A change to the partition description or sharding scheme likewise identifies the first affected shard round. Other shards keep their assignments. Each shard continues to number its own rounds.
 
-\begin{algorithmic}[0]
-  \Function{VerifyUnicitySeal}{$r, C^\mathsf{r}, \mathcal{T}$}
-    \State \Return $(\mathcal{T}.\alpha = C^\mathsf{r}.\alpha \land r = C^\mathsf{r}.r  \land \mathsf{Ver}_{\mathcal{T}.\mathsf{pk}}(\overline{C^\mathsf{r}}, C^\mathsf{r}.s))$  \Comment{Signature field replaced by $\bot$}
-  \EndFunction
-\end{algorithmic}
+\begin{ruledef*}{Authority for the Next Shard Round} \\
+ Before signing a certification request, a shard validator must verify the latest certificate, the hash of the technical record and the configuration for the authorized round. It must belong to that assignment and have synchronized to the certified parent. Consensus validators check requests against the same assignment and threshold.
+\end{ruledef*}
 
-\begin{algorithmic}[0]
-  \Function{VerifyUnicityTrustBase}{$\mathcal{T}_\mathsf{base}, \mathcal{T}$}
-    \State \Return $(\mathcal{T}_\mathsf{base} = \mathcal{T})$  \Comment{No changes are allowed}
-  \EndFunction
-\end{algorithmic}
+An incoming shard validator may obtain the ledger from its peers and verify it against the certified state. A departing validator stops signing when its assignment ends. It must keep the ledger available to its successors until they have certified their first round, subject to any longer retention obligations. A proposal to join or leave cannot change either duty.
 
+\section{Verification across Epochs}\label{sec:ddrc}
 
-\subsection{Monolithic, Dynamic BFT Core}\label{ch:m-rc}
+\subsection{Trust-base records}\label{sec:rp-versions}
 
-In the case of dynamic BFT Core the validator(s) can change at epoch boundaries. The identifier (public key) of new validator is signed by the current one, and this signed record is appended to the Unicity Trust Base.
-
-\begin{itemize}
-  \item $T_e = (\alpha, e, \mathsf{pk}_e; s)$ \\
-  is Unicity Trust Base Record, where $s = \mathsf{Sig}_{\mathsf{sk}_{e-1}}(T_e)$ is a cryptographic signature over verification record of epoch $e$ (calculated over all fields except signature), signed by the previous epoch's secret key of the BFT Core.
-  \item $\mathcal{T} = (T_j, T_{j+1}, \ldots, T_k)$\,, \\
-  where $j$ is the first epoch and $k$ is the latest epoch covered. In the pseudocode below, we use notation $\mathcal{T}[j] := (T \in \mathcal{T}\colon \; T.e = j )$, that is, the element pointing to the epoch number $j$. System instance identifier of every epoch is invariant: $\forall\ i, j \colon T_i.\alpha = T_j.\alpha$.
-  \item $C^\mathsf{r} = (\alpha, n_r, t_r, r_-, r; (s, e))$  \\
-  as defined in the Platform Specification; $s$ is a cryptographic signature created using BFT Core's secret key of the epoch $e$.
-\end{itemize}
-
-\begin{algorithmic}[0]
-  \Function{VerifyUnicitySeal}{$r, C^\mathsf{r}, \mathcal{T}$}
-    \If{$(\mathcal{T}.\alpha \ne C^\mathsf{r}.\alpha \lor r \ne C^\mathsf{r}.r$}
-        \State \Return $0$
-    \EndIf
-    \If{$\mathcal{T}[C^\mathsf{r}.e] = \bot$}
-      \State \Return \textbf{error}  \Comment{No record in trust base for the epoch}
-    \EndIf
-    \State \Return $(\mathsf{Ver}_{T.\mathsf{pk}}(\overline{C^\mathsf{r}}, C^\mathsf{r}.s) = 1)$  \Comment{Signature field replaced by $\bot$}
-  \EndFunction
-\end{algorithmic}
-
-Note that the caller must ensure that a relevant record is present in Unicity Trust Base, that is, $\mathcal{T}[C^\mathsf{r}.e] \ne \bot$. Obtaining a fresh Unicity Trust Base is covered by the Chapter Unicity Anterior.
-
-\begin{algorithmic}[0]
-  \Function{VerifyUnicityTrustBase}{$\mathcal{T}_\mathsf{base}, \mathcal{T}$}
-
-    \State $bmax = \max_{T \in \mathcal{T}_\mathsf{base}} T.e$  \Comment{Last epoch in trust base}
-    \State $tmin = \min_{T \in \mathcal{T}} T.e$ \Comment{First epoch number to be verified}
-    \If{$tmin > bmax+1$}
-        \State \Return \textbf{error}  \Comment{Not a continuous chain}
-    \EndIf
-    \For{$T \in \mathcal{T}$}
-       \If {$\mathcal{T}_\mathsf{base}[bmax].\alpha \ne T.\alpha$}
-          \State \Return \textbf{error}  \Comment{Non-invariant system id}
-       \EndIf
-    \EndFor
-    \For{$j \in \{tmin \,.\,.\,bmax+1\}$}   \Comment{Verify based on available trust base}
-       \If{ $\mathsf{Ver}_{\mathcal{T}_\mathsf{base}[j-1].\mathsf{pk}}(\mathcal{T}[j], \mathcal{T}[j].s) = 0$}
-          \State \Return $0$
-       \EndIf
-    \EndFor
-    \For{$j \in \{tmin+1 \,.\,.\,\max_{T \in \mathcal{T}} T.e\}$} \Comment{Verify consistency of new}
-       \If{ $\mathsf{Ver}_{\mathcal{T}[j-1].\mathsf{pk}}(\mathcal{T}[j], \mathcal{T}[j].s) = 0 $}
-          \State \Return $0$
-       \EndIf
-    \EndFor
-    \State \Return $1$
-  \EndFunction
-\end{algorithmic}
-
-For efficiency, the user must cache the verification results. For example: 1) at the startup, the bundled trust base is checked for consistency, and 2) each time an evolved trust base is encountered, a) it is checked for equivocation, b) if the trust base is newer than the base and verified using the function $\mathsf{VerifyTrustBase}$, then the base trust base is updated with new records from the new trust base (or substituted with the latest version if the implementation is accumulator-like).
-
-This version is illustrative and not for implementation.
-
-
-\subsection{Distributed, Static BFT Core}
-
-Unicity Trust Base is a map of BFT Core validator identifiers to validator public keys, and a number $q$ which specifies the required quorum size, i.e.,
-\begin{itemize}
-    \item $\mathcal{T} = (\alpha, \{ (i, \mathsf{pk}_i)  \mid i \gets 1 \ldots \nu_r  \}, q) \quad\text{ where }\quad q \ge \nu_r - f \,,$
-    \item $C^\mathsf{r} = (\alpha, n_r, t_r, r_-, r; s) \quad \text{where} \quad s = \{(i, s_i) \mid i \in (1 \,.\,.\, \nu_r)  \}  \quad \text{and} \quad \lvert s \rvert \ge q$\,. \\
-\end{itemize}
-
-Unicity Trust Base does not change as the BFT Core configuration is static. The algorithm uses unit voting power; for a weighted trust base, add the trusted stake of each valid signer instead. Invalid or unknown surplus signatures contribute no voting power; malformed signature containers and duplicate signer encodings are rejected.
-
-\begin{algorithmic}[0]
-  \Function{VerifyUnicitySeal}{$r, C^\mathsf{r}, \mathcal{T}$}
-    \If{$\mathcal{T}.\alpha \ne C^\mathsf{r}.\alpha \lor r \ne C^\mathsf{r}.r$}
-        \State \Return $0$
-    \EndIf
-    \State ensure($C^\mathsf{r}.s$ is well formed and has distinct signer identifiers)
-    \State $w \gets 0$
-    \For{$(i,s_i)\in C^\mathsf{r}.s$}
-      \If{$i\in\mathcal{T}\ \land\ \mathsf{Ver}_{\mathcal{T}.\mathsf{pk}_i}(\overline{C^\mathsf{r}},s_i)=1$}
-        \State $w \gets w+1$
-      \EndIf
-    \EndFor
-    \State \Return $(w\ge\mathcal{T}.q)$
-  \EndFunction
-\end{algorithmic}
-
-
-\subsection{Distributed, Dynamic BFT Core}\label{sec:ddrc}
-
-The Unicity Trust Base Record is defined by Table~\ref{ta:t-drc}.
+Table~\ref{ta:t-drc} gives the record for epoch $e$. The network configuration specifies how to encode and verify each record and seal. A verifier uses the rules authorized for the epoch in which the statement was signed. The genesis configuration authenticates the first entry directly.
 
 \begin{table}[!htbp]
-	\begin{center}
-		\caption{Unicity Trust Base Record of Dynamic Distributed BFT Core.}\label{ta:t-drc}
-		\begin{tabular}{|p{0.5cm}|p{8cm}|p{1.7cm}|p{3.5cm}|}\hline
-			No & Field                           & Notation       & Type                       \\\hline\hline
-			1. & Network instance identifier     & $\alpha$       & $\mathbb{A}$ (invariant)   \\\hline
-			2. & Epoch number                    & $e$            & $\uint{64}$                \\\hline
-			3. & Epoch starting round            & $n_e$          & $\uint{64}$                \\\hline
-			4. & Validator identifiers and weights& $\{\nu, b_\nu\}_e$& $\{ (\bytestr, \uint{64}) \}$\\\hline
-			5. & Quorum size (voting power)      & $k_e$          & $\uint{64}$                \\\hline
-			6. & Hash of state summary           & $r$            &  $\hashtype$              \\\hline
-			7. & Hash of related change record   & $h_{\mathsf{cr}}$& $\hashtype$             \\\hline
-			8. & Hash of previous record         & $h_{e-1}$      & $\hashtype$               \\\hline
-			9. & Signature of previous epoch validators & $s_{e-1}$& \textit{version-dependent}\\\hline
-		\end{tabular}
-	\end{center}
+\centering
+\caption{Unicity Trust Base entry $T_e$.}\label{ta:t-drc}
+\begin{tabular}{p{2.6cm}p{10.5cm}}
+\textbf{Field} & \textbf{Meaning}\\ \hline
+$\alpha,e$ & Network identifier and epoch number\\
+$n_e$ & First consensus round of the epoch\\
+$\{\nu,b_\nu\}_e$ & Ordered validator identities with their verification keys and effective weights\\
+$k_e$ & Minimum voting weight of a Consensus Layer quorum\\
+$r$ & Commitment to the boundary state, including the EVM checkpoint\\
+$h_\mathsf{cr}$ & Commitment to the proposed change and handoff attempt\\
+$h_{e-1}$ & Hash of the preceding entry body\\
+$s_{e-1}$ & Signatures of the preceding committee on $\overline T_e$\\ \hline
+\end{tabular}
 \end{table}
 
-The BFT Core derives fields 1, 2, 4 and 5 from the certified governance result (Sec.~\ref{sec:gov-trust-base}). In the member field, $\nu$ encodes the root identity and its verification key. The value $b_\nu$ is the effective voting weight. Each member has unit weight under PoA. Under PoS, the BFT Core uses the quantized weights defined in Appendix~\ref{app:gov-candidate}. The change-record hash commits to the associated election data.
+For each entry the client checks that identities and keys are unique and recomputes the threshold from the weights (Sec.~\ref{protocol-get-trust-base}). Overlapping histories must have identical bodies at every shared epoch. The signatures may differ. Returning clients also check the freshness of their trusted reference (Sec.~\ref{sec:evm-start}).
 
-The Unicity Trust Base is a chain of these records. The verifier hashes the canonical body of each record without the signatures so that different valid sets of signatures produce the same record identifier (Appendix~\ref{app:gov-trust-base}). When verifying a root quorum certificate or timeout certificate, the verifier counts each valid signer once at its assigned weight. Timeout amplification (Sec.~\ref{sec:pacemaker}) requires weight greater than the configured Byzantine weight bound. This means that a validator may broadcast its own timeout in response to other validators' timeouts only when their combined weight exceeds that bound. To check a shard attestation or decide whether a shard quorum is still possible, the verifier uses the weights assigned to that shard.
+\subsection{Unicity Seals}\label{sec:epoch-seals}
 
-Unicity Seal is a record signed by the validator set of the respective epoch as defined in \ref{ch:m-rc}, with an additional requirement of using the required multi-party signature scheme.
+For an ordinary seal $C^\mathsf{r}$, let $e=C^\mathsf{r}.e_r$ and $n_r=C^\mathsf{r}.n_r$. The verifier checks the network and the signed root. It requires valid signatures of weight at least $k_e$ under $T_e$. It requires $n_e\le n_r$ and, once it knows $T_{e+1}$, also $n_r<n_{e+1}$. A missing entry cannot be replaced by the current committee's keys. An older certificate remains evidence of the state certified in its own epoch. The verifier must separately check whether the statement authorizes the operation in question.
 
-The verification functions are as defined in \ref{ch:m-rc}, where the signatures are interpreted in broader sense as multi-party signatures, created by respective quorums of validators.
+When following the chain, clients compare authenticated pairs $(e,n_r)$ in lexicographic order. They verify the intervening handoffs and the continuity of the shard state before accepting a higher epoch. This matters when an outgoing quorum used a later round $q\ge n_{e+1}$ to prove the same terminal state $R$ before the switch. Such a proof must match the final control record and the exact shard state at the boundary. It can establish finality for the handoff even though its round lies outside the interval for ordinary seals. It cannot authorize another shard update, trigger a rollback or advance the ordinary progress used by governance. A client lacking the handoff evidence must obtain it before acting on such a proof.
 
+\subsection{Fixed Assignments and Single Validators}\label{ch:m-rc}
+
+With a fixed assignment the client checks every seal against the same keys and threshold. In the monolithic case one key suffices. If the key changes at a handoff, the client verifies the signature of the preceding key on the successor body. A single validator provides no tolerance for a faulty signer.
 
 \subsection{Signature Aggregation}\label{sec:signature-aggregation}
 
-This is an optimization of Distributed BFT Core data structures, reducing the sizes of produced proofs and the trust base. It is based on a cryptographic primitive implementing the ``non-interactive, accountable subgroup multi-signature'', allowing identification of all parties whose (part-) signatures are aggregated into a final, aggregate signature. On the case of aggregatable signature schemes, the m-of-n aggregation of public keys is non-trivial though\footnote{See e.g., \url{https://eprint.iacr.org/2018/483}}, thus, it may be implemented further down the roadmap.
-
-Unicity Trust Base is a tuple of aggregate public key and a numeric parameter ($q$) specifying the necessary quorum size. Signature on Unicity Seal is an aggregate signature, produced by combining at least $q$ partial signatures, and a bit-field identifying the signers. Partial signatures are created by individual BFT Core validators using their private keys.
-
-A standardization attempt of the closest appropriate signature scheme is available from IETF --- \url{https://datatracker.ietf.org/doc/draft-irtf-cfrg-bls-signature/}.
-
-Specifically, threshold signature schemes are avoided because of 1) accountability requirement 2) complicated and security-critical key setup, and 3) missing support of non-equal voting powers.
+An aggregate signature must identify its signers. The client verifies it against their authenticated keys for the same statement and counts each signer's weight once. Aggregation cannot change the quorum threshold or the identity of a trust-base entry.

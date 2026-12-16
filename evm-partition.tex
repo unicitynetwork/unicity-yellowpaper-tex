@@ -69,7 +69,7 @@ The validator reads the seal registry in the certified parent state to determine
 
 This operation is called the \emph{seal transaction}. Only the execution protocol can initiate it. The block header commits to the canonical input, and the resulting state root commits to the effects of the operation. Validators use the signatures and tree paths to verify the input and retain them separately for replay. Thus two valid sets of signatures on the same statement give the same input and have the same effect on execution.
 
-The seal registry records the imported root round, epoch, reference time, tree root and certified EVM state, together with the assignment and transition records. The first block under a new assignment imports the corresponding acknowledgement before any user transaction. The BFT Core may already have activated that assignment by the time the EVM records it.
+The seal registry records the imported root round, epoch, reference time, tree root and certified EVM state, together with the assignment and transition records. The first block under a new assignment imports the corresponding acknowledgement before any user transaction. The Consensus Layer activates the assignment before the EVM records the acknowledgement.
 
 \begin{ruledef*}{Seal Feed} \\
  Contracts and built-in functions must determine protocol authority from the authenticated registry state. A node's local trust base, clock or response from a peer cannot affect execution. A user who submits a valid certificate for verification cannot thereby advance the certified clock or activate an assignment.
@@ -104,7 +104,7 @@ The header hash binds the parent hash as well as the execution roots. Starting w
  Each EVM shard round uses the identities and effective weights of one root assignment. A change of assignment takes effect at the committed shard handoff, before the first proposal under the new assignment.
 \end{ruledef*}
 
-At the handoff the BFT Core completes or cancels outstanding work on the governance shard and records its last certified block (Secs.~\ref{sec:gov-trust-base} and~\ref{sec:bft-epoch-change}). The new leader extends that block under the new technical record. Validators must neither resume a cancelled proposal nor sign for the retired assignment. Aggregator shards change their assignments through their own configuration records and can continue to obtain certificates while the EVM catches up.
+At preparation the Consensus validators fix the last certified EVM block and suspend certification on that shard (Secs.~\ref{sec:gov-trust-base} and~\ref{sec:bft-epoch-change}). After the switch the new leader extends that block under the new technical record. Validators must neither resume a cancelled proposal nor sign for the retired assignment. Aggregator shards change their assignments through their own configuration records and can continue to obtain certificates while the EVM catches up.
 
 \section{Joining and Catching Up}\label{sec:evm-start}
 
