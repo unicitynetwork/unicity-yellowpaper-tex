@@ -1,121 +1,210 @@
-\chapter{Introduction}
+\chapter{Governance and Authority}
 
-Governance manages validator assignments, partition configurations, incentives and protocol upgrades. The \emph{Governance Body}\index{Governance Body} produces authenticated change records. Under PoA these originate from a disclosed authority; under PoS they are outputs of contracts executing on the enshrined governance EVM shard (Chapter~\ref{ch:evm}). Root consensus adopts valid changes; possession of an agent key or access to a configuration API is not a separate authority to choose the set.
-
-The initial public currency deployment may remain under PoA. Authoritative PoS is activated only after weighted consensus, the epoch handoff, objective slashing, retirement protection, forced inclusion and checkpoint recovery are enabled and validated together. Merely running staking contracts or observing their output in shadow mode does not activate PoS.
-
-\chapter{Data Flow}
-
-\section{Governance Body}
-
-Each BFT Core operator runs a paired execution node. A configuration agent may obtain certified records, proofs and state snapshots from any available source. It verifies these inputs before proposing a change or starting a joining node (Sec.~\ref{sec:shard-node-joining}). Proof verification itself does not require an execution client; producing and validating EVM blocks does.
+The \emph{Governance Body}\index{Governance Body} determines validator assignments, partition configurations and economic policy. Its state is certified on the enshrined EVM (Chapter~\ref{ch:evm}). One on-chain validator registry $\mathcal G$ records identities, the active election rule, proposed changes and the last acknowledged assignment. The election contract proposes a successor assignment. Only a committed BFT Core handoff changes voting authority. Anyone may relay the proofs. The protocol requires no coordinator service.
 
 \section{Information Flows}\label{sec:gov-flows}
 
+The seal registry imports authenticated root decisions in order (Sec.~\ref{sec:evm-seal-feed}). The validator registry uses these decisions to resolve its election results. Stake custody records the collateral backing each assignment. The evidence contract determines which offences are attributable to that collateral. The reward contract uses acknowledged assignments to identify the creditors. None of these contracts can substitute a caller's account of finality for a certified decision.
+
+Governance uses two monotone quantities from the seal registry, ordinary root progress $p$ and certified reference time $t$ in seconds. Within epoch $e$ starting at root round $n_e$ with offset $o_e$, ordinary round $r$ has progress
+\[
+ p(e,r)=o_e+r-n_e.
+\]
+The genesis offset is zero. If $r_e^*$ is the last ordinary round of $e$, then $o_{e+1}=p(e,r_e^*)+1$. Skipped ordinary rounds count. Additional rounds used solely to certify the same boundary contribute no progress. Importing the same decision twice changes neither clock.
+
+\section{Authority and Policy Changes}
+
+A governance action requires the signatures of $m$ distinct members of the $n$-member Unicity Foundation multisignature authority. The signatures bind the network, governing contract, target, exact action and a single-use sequence number. The threshold is independent of the consensus quorum. Replacing the signers requires the current threshold and both governance delays. The multisignature authority can initiate changes to election rules, committee limits, fee parameters, partition configurations and scheduled protocol rules within the permitted bounds. It cannot certify a handoff, withdraw principal, assign an arbitrary penalty or spend treasury credits.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+ \node[state] (q) at (0,0) {queued};
+ \node[state] (s) at (3.9,0) {scheduled};
+ \node[state] (b) at (7.7,0) {bound};
+ \node[state] (a) at (11.4,0) {active};
+ \node[state] (c) at (1.95,-2.35) {cancelled};
+ \node[state] (r) at (9.55,-2.35) {rejected};
+ \path[->] (q) edge node[above] {delays met} (s)
+           (s) edge node[above] {election} (b)
+           (b) edge node[above] {boundary} (a)
+               edge[bend right=42] node[above] {result closed} (s)
+               edge node[right] {refused} (r)
+           (q) edge node[left] {cancel} (c)
+           (s) edge node[right] {cancel} (c);
+\end{tikzpicture}
+\caption{A registry change that takes effect at an epoch boundary.}\label{fi:gov-change}
+\end{figure}
+
+A valid authorization places the complete proposal in a public queue at $(p_0,t_0)$. Anyone may schedule it once $p\ge p_0+D_p$ and $t\ge t_0+D_t$. Both delays are fixed on entry. The authority may cancel an unbound proposal. An election binds compatible scheduled changes to one result (Fig.~\ref{fi:gov-change}). Closing that result without adoption releases the changes for reconsideration. At the committed boundary each bound change takes effect only if its prerequisites still hold. A refused change confers no authority. A scheduled rule with a later start must also meet its specified activation conditions.
+
+An instruction to the active election contract, such as admitting an applicant, may change eligibility after the same delays. Only the resulting assignment can change membership. Economic policy has one pending revision at a time. Check its bounds at proposal, scheduling and activation at the next eligible election. Store each revision under a fresh identifier. Existing bonds, assignments and cases retain their captured terms. A rate change affects only subsequent reward intervals.
+
+\section{Election Rules}\label{sec:gov-poa}
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[every node/.style={font=\small}]
+ \node[state,initial,initial text={}] (a) at (0,0) {PoA};
+ \node[state] (h) at (4.7,0) {hybrid};
+ \node[state,accepting] (s) at (9.4,0) {PoS};
+ \path[->] (a) edge node[above] {admit bonded stake} (h)
+           (h) edge node[above] {require stake for all} (s);
+\end{tikzpicture}
+\caption{Election rules of the same validator registry. Each edge requires an authorized change at a committed boundary.}\label{fi:gov-modes}
+\end{figure}
+
 \begin{description}
- \item[Root origin and acknowledgement.] The root sends certified progress, configuration transitions and the governance-shard assignment through the mandatory state feed. EVM clocks observe root progress at EVM execution boundaries, not at every root tick.
- \item[Candidate and adoption.] Contracts commit an election candidate in EVM storage. An agent supplies its body and state proof to the root, which validates the certified output and commits the handoff. The root's adoption acknowledgement returns through the feed.
- \item[Evidence.] Anyone may submit authenticated conflicting consensus votes to the slashing contract. A bounded forced-inclusion path protects access against an EVM producer.
- \item[Value.] Separate vaults hold native UCT and individual ERC-20 assets. A verified burn and proof of no earlier payment authorize release from the corresponding vault (Sec.~\ref{sec:bridge-enshrined}).
+ \item[Proof of Authority (PoA).] The validator owner registers and applies. The multisignature authority admits applicants, confirms requested exits and can remove a member. Each assigned identity has weight $1$. The authority is trusted for the composition of the set over time.
+ \item[Hybrid.] The published election rule combines authority admission and bonded participation. It must determine eligibility, the collateral required of each participant and a single positive integer weight for each selected identity. Both forms of participation use one assignment and one quorum calculation. A stake guarantee extends only to the collateral actually reserved.
+ \item[Proof of Stake (PoS).] Eligibility and weight derive from self-bonded UCT and the rules of Sec.~\ref{sec:gov-pos}. A discretionary admission cannot confer voting power. The registry refuses any return to hybrid or PoA, including a change of election contract that would restore either rule.
 \end{description}
 
-The feed does not infer missing votes from a quorum signature subset. A future performance-accounting flow requires a separately specified root-certified duty record with completeness and challenge rules. It is not part of the initial reward or slashing mechanism.
+At either transition in Fig.~\ref{fi:gov-modes}, verify the approved election rule and its ability to adopt the exact assignment installed at the boundary. Its custody records must cover every required bond. Preserve all prior liabilities, claims and evidence deadlines, including those administered by a previous contract. If a check fails, retain the current rule. A rule change alone neither elects a new committee nor changes the weights in a signed assignment.
 
-\chapter{Governance Mechanisms}
+\chapter{Validator Assignments}\label{sec:gov-pos}
 
-\section{Proof of Authority}\label{sec:gov-poa}
+A validator $\nu$ is one entity operating a BFT Core node and its paired EVM node. Its stable identity binds an owner, distinct root and EVM signing keys and node identifiers, and an operator payee. Bonded positions also have a withdrawal authority. The owner authorizes the binding. Each signer proves possession for that binding and deployment before selection. Keys are unique across identities and roles and specific to the root history. A nomination uses a fresh sequence number. Changing the withdrawal authority requires the current authority's consent and acceptance by the successor.
 
-The authority specifies the validator set and all effective weights are $1$. Configuration changes still use the committed handoff and authenticated acknowledgement. The authority, its scope and any emergency procedure are disclosed at launch. PoA does not claim stake-backed accountability.
+\section{Joining and Leaving}\label{sec:gov-lifecycle}
 
-\section{Proof of Stake}\label{sec:gov-pos}
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+ \node[state] (r) at (0,0) {registered};
+ \node[state] (e) at (3.9,0) {eligible};
+ \node[state] (c) at (7.5,0) {selected};
+ \node[state] (a) at (11,0) {active};
+ \node[state] (l) at (11,-2.65) {leaving};
+ \node[state] (o) at (7.5,-2.65) {inactive};
+ \node[state] (w) at (3.9,-2.65) {credited};
+ \node[state] (p) at (0,-2.65) {paid};
+ \path[->] (r) edge node[above] {qualify} (e)
+           (e) edge node[above] {election} (c)
+           (c) edge[bend right=42] node[above] {release} (e)
+               edge node[above] {handoff} (a)
+           (a) edge node[right] {exit or removal} (l)
+           (l) edge node[above] {handoff} (o)
+           (o) edge node[above] {maturity} (w)
+           (w) edge node[above] {claim} (p);
+\end{tikzpicture}
+\caption{Joining and leaving the BFT Core. The last two edges apply to bonded funds. An incumbent retained at a handoff stays active.}\label{fi:gov-lifecycle}
+\end{figure}
 
-Let $b_\nu$ be a validator's effective bonded voting weight in the epoch snapshot and $W_e=\sum_\nu b_\nu$. Root consensus requires $\lfloor2W_e/3\rfloor+1$ weight; the paired EVM predicate attestation requires $\lfloor W_e/2\rfloor+1$. The same identity can contribute only once to either threshold. Identity count and stake cannot be mixed. Minimum self-bond filters eligibility but is not used to prove a majority of seats from a stake assumption.
+Registration confers no vote. Eligibility requires consent to serve and the qualifications of the active rule. Selection fixes the binding, payee, weight and collateral references for the proposed assignment. Only an authenticated rejection or abort releases the reservations of a failed attempt. Other reservations persist. Eligibility is checked again for the next election. A joining validator may synchronize from an authenticated checkpoint. It may vote only after verifying the installed assignment and synchronizing the certified state it extends.
 
-\subsection{Stake Registry}
+An exit request leaves current duties intact. Under PoS, requesting retirement closes the position to new deposits and ordinary selection. A validator can also lose its place at an election without requesting retirement. In either case, exclusion from the successor takes effect at the handoff. A retained validator uses the successor's binding from that point. Rotation cannot reassign past votes, rewards or liabilities. A bonded applicant who never served also needs authenticated retirement before withdrawal (Sec.~\ref{sec:gov-invariants}).
 
-The registry $\mathcal{G}$ binds a stable staking account to owner and consensus-key roles, bonded self-stake, delegated shares when delegation is enabled, and status. Registration proves possession of each signing key and uniqueness of active key bindings. Node identifiers and key rotation follow a pinned mapping. Historical bindings survive rotation and exit for accountability.
+\section{Stake and Election}\label{sec:gov-election}
 
-Bonding changes available collateral. Election fixes the effective weight and reserves the corresponding collateral for that assignment. An unbond request queues an exit; it cannot release collateral backing an active or committed future assignment. Slashing applies to that collateral and its attributable unbonding shares, not merely the account's current free balance. Delegation and commission rules must preserve proportional loss and historical entitlement through rotations and exits. The first PoS deployment MAY disable delegation and use self-bond only.
+Under PoS, stake custody records each deposit of native UCT as a \emph{lot} with its own initial principal, remaining principal and lifetime penalty limit. A generation of a position groups the lots covered by one retirement. For an eligible open generation let $P_\nu$ be the sum of its remaining principal. Require $P_\nu\ge b_\mathsf{min}$ and a positive raw weight $x_\nu=\lfloor P_\nu/u\rfloor$ for bond unit $u$. Reject identities excluded by accepted evidence. A payee nomination delegates no ownership of principal.
 
-\subsection{Election}\label{sec:gov-election}
+When the election thresholds in progress and certified time are met, apply the authenticated root records and due policy before taking a single snapshot. Bind it to the certified origin, predecessor, attempt, policy, identities, bindings, payees and lots. Only one result may be open for that predecessor at a time. Later transactions cannot edit it.
 
-Each epoch schedules a snapshot threshold $S_e$ in certified root rounds. The snapshot operation runs automatically after root-origin import and before user transactions in the first EVM block whose imported root round is at least $S_e$. It snapshots the pre-user registry at that boundary, including deterministic protocol effects ordered before it. It does not require a block at exactly $S_e$.
+Rank eligible validators by decreasing $x_\nu$, breaking ties by increasing identity. Start with eligible incumbents up to the target size and fill vacancies in rank order. Test the result against Appendix~\ref{app:gov-candidate}.
+\begin{itemize}[nosep]
+ \item If it passes, consider each remaining outsider once in rank order. Replace the lowest ranked retained incumbent only with a higher ranked outsider and only if the trial passes.
+ \item Otherwise start again with eligible incumbents alone. Require continuity for this subset. Try adding outsiders in rank order up to the target, skipping each addition that breaks continuity.
+\end{itemize}
+Test every trial against the same predecessor. Require the final size to meet the minimum. If no admissible result is obtained, the incumbent remains in office.
 
-Election selects at most $N_\mathsf{max}$ eligible validators by effective stake descending, with ties broken by canonical identity bytes. An empty or below-minimum safe set is rejected and the incumbent assignment persists. The candidate commits the snapshot's shard round and observed root round, the next epoch, configuration version, complete identity/key/weight records, thresholds and predecessor trust-base body hash. Its hash is written to a fixed slot and its body is made available (Appendix~\ref{app:gov-candidate}).
-
-The candidate includes an earliest activation bound, not a prediction of the actual activation round. Only one candidate is pending for an epoch. Stake changes after the snapshot do not modify it. Cancellation or replacement requires a root-certified abort of any prepared handoff and an EVM acknowledgement that releases its reservations. An agent cannot choose whichever historical candidate it prefers.
-
-\begin{ruledef*}{Epoch Extension} \\
- Until a successor handoff is committed, the incumbent set remains authoritative. Extension does not make its collateral withdrawable. A timeout never installs a successor or unlocks stake by local decision.
-\end{ruledef*}
-
-An extension alert is operational information, not a promised upper bound on finality. Under loss of the root quorum, neither governance execution nor forced inclusion can guarantee recovery. Recovery then follows the disclosed checkpoint/emergency procedure, without pretending that a stalled chain can slash itself into progress.
+For each selected validator, custody reserves the identified lots against the assignment, with remaining principal at least $u b_\nu$ for the effective voting weight $b_\nu$ defined in Appendix~\ref{app:gov-candidate}. Each such reference is an \emph{exposure}. Consecutive assignments may reference the same lot. The principal is counted once in custody. Closing all references is necessary for release. Acceptance for handoff requires that no selected identity has been excluded or lost the required coverage. No debit changes an installed weight.
 
 \section{Trust Base Derivation}\label{sec:gov-trust-base}
 
-The root handoff is an ordered state transition, with these requirements:
-\begin{enumerate}
- \item Verify the governance UC, network/partition/configuration binding, candidate body and storage proof. Require the expected predecessor, next epoch and pending candidate. The certified contract output is authoritative; root validators do not independently rerun the staking algorithm.
- \item Commit a prepare record under the old root quorum. Close admission of new old-assignment governance proposals and drain or cancel in-flight work. Record the last certified EVM block/state and the frozen root state summary. Other aggregator shards retain their independent assignments.
- \item Construct the next trust-base body from this agreed boundary and candidate. Its activation condition and state summary are determined by the root handoff, not by an agent's local clock or an unknown future EVM state. Old validators endorse only that agreed body, with a domain-separated signature and durable non-equivocation protection.
- \item Commit the endorsed handoff under the old consensus rules, binding the new trust-base body, actual activation boundary and successor technical record. The selected protocol version must specify how activation follows this commit and how the endorsement is bound to that boundary. A locally submitted trust base cannot activate merely because a round counter reaches its proposed start.
- \item The new root set resumes from the certified handoff state. The next governance proposal uses the new assignment and last certified EVM parent. Its mandatory system operation acknowledges the handoff before user transactions, closing the old assignment's liabilities.
-\end{enumerate}
-
-An incomplete prepare may be aborted only by an old-quorum committed abort; conflicting prepare, abort and activate records cannot all become effective. If old quorum is unavailable after preparation, safety takes precedence over progress. Joining nodes must synchronize the certified root and EVM states before their votes count. A production version needs an explicit handoff state machine and safety/liveness validation, including crash points; these requirements do not assume the current REST intake already implements it.
-
-Trust-base identity is the hash of its canonical body excluding endorsement signatures in the new protocol version. Proofs authenticate that body; valid signature subsets do not change its identity. Legacy formats retain their legacy verification rules and cannot be silently reinterpreted. Appendix~\ref{app:gov-trust-base} defines the body mapping.
-
-\section{Rewards}\label{sec:gov-rewards}
-
-The initial policy rewards assigned root voting weight, not measured availability. For a closed reward interval $I$ wholly within one acknowledged assignment $e$,
+For the installed assignment $\mathcal V_e$ let
 \[
- R_\nu(I)=\mathcal{E}(I)\frac{b_\nu}{W_e},\qquad
- \mathcal{E}(I)=\min(\rho_e\,|I|,\mathsf{Pool}_{\mathsf{free}}),
+ W_e=\sum_{\nu\in\mathcal V_e} b_\nu,\qquad
+ k_e=\lfloor 2W_e/3\rfloor+1,\qquad
+ k^\mathsf{EVM}_e=\lfloor W_e/2\rfloor+1 .
 \]
-where $\rho_e$ is the governed release per certified root round, $|I|$ counts root-round progress, and $\mathsf{Pool}_{\mathsf{free}}$ excludes already credited liabilities. PoA uses unit weights. Boundaries split intervals when assignment or rate changes. Skipped root rounds are accounted as one interval; retries never accrue it twice. Idle assigned validators can receive this reward, an explicit limitation of the initial policy.
+The BFT Core uses $k_e$. The paired EVM shard uses the same entities and weights with threshold $k^\mathsf{EVM}_e$ for execution attestations. Count each authorized signer once against the full assigned weight. Aggregator shards have their own unit-weight assignments.
 
-Fees observed by the EVM are accounted to the assignment active in the block that receives them, including deterministic handling of fees in the closing block. Emission and fee credits use integer arithmetic; rounding remainder remains in its source pot. Settlement is idempotent, bounded and permissionless, and cannot process an unacknowledged future interval. Claims use checks-effects-interactions and reentrancy protection. No recipient's failing claim blocks another recipient.
-
-A quorum seal identifies some signers, not everyone who performed a duty. Neither its omitted signers nor the subset of root rounds sampled by the EVM establishes downtime. Performance rewards require a future separately activated accounting protocol.
-
-\section{Slashing}\label{sec:gov-slashing}
-
-Initial PoS supports objective double-signing evidence over the precise vote domain in Appendix~\ref{app:gov-evidence}. Anyone may submit evidence; the forced inbox can preserve a timely commitment while execution is delayed. Accepted evidence charges the attributable active or retiring collateral once, credits a bounded submitter bounty and transfers the remainder to treasury. Jailing excludes the validator from future elections; its current consensus weight changes only at a committed handoff.
-
-Downtime slashing and automatic jailing for absence from seal signatures are disabled. A future mechanism must specify duties, deadlines, accountable delivery, evidence availability and challenges before any absence-based penalty is enabled.
-
-\begin{ruledef*}{Slashed Stake} \\
- Slashing transfers collateral and never creates or destroys native UCT. Key rotation, delegation changes and queued withdrawals cannot remove liability for an earlier attributable offense.
+\begin{ruledef*}{Assignment Safety} \\
+ Assume Byzantine weight strictly below $W_e/3$ in every installed assignment. No step may require unanimity. Use the proofs of possession already recorded for the selected bindings. A faulty minority may withhold, equivocate or send arbitrary messages. Input checks cannot replace the fault assumption.
 \end{ruledef*}
+
+Two root quorums in the same epoch intersect in weight at least $2k_e-W_e>W_e/3$. Thus they share honest weight. Under the consensus safety rule prohibiting incompatible commitments, two conflicting successors of the same predecessor cannot both be committed. The honest weight alone reaches $k_e$. Neither proof depends on the number of identities, the distribution of unassigned stake or unanimous cooperation.
+
+The BFT Core checks the certified registry result and the transition conditions of Appendix~\ref{app:gov-trust-base}. Until a handoff is committed, the incumbent retains authority and its collateral remains reserved. Neither a timeout nor a local clock installs a successor. The signed Unicity Trust Base records the boundary and the authenticated EVM checkpoint. The root and paired EVM assignments change together. After the switch the retired quorum signs nothing. Its signatures on a new statement cannot be a prerequisite for acknowledgement, retirement or recovery.
+
+\chapter{Tokenomics}
+
+\section{Supply and Allocation}
+
+The genesis allocation partitions $S_0$ units of native UCT among accounts, vesting contracts, the treasury, the reward pool and any initial bonds (Appendix~\ref{app:evm-genesis}). Count each balance once. Let $B_a(n)$ denote the balance of account $a$ after block $n$. Then
+\[
+ \sum_a B_a(n)+\mathsf{Burn}(n)=S_0 .
+\]
+Deposits, releases, penalties and rewards transfer existing balances. Only execution rules that destroy native balance increase $\mathsf{Burn}$ (Sec.~\ref{sec:evm-native-currency}). Wrapped balances and claims on bridge vaults represent assets already counted in custody (Sec.~\ref{sec:bridge-enshrined}).
+
+A vesting contract fixes principal $P$, recipient, start $s$, cliff delay $c$ and duration $d$, with $0\le c\le d$ and $d>0$. At EVM timestamp $\tau$ the cumulative entitlement is
+\[
+ V(\tau)=
+ \begin{cases}
+ 0 & \tau<s+c,\\
+ \lfloor P(\tau-s)/d\rfloor & s+c\le\tau<s+d,\\
+ P & \tau\ge s+d .
+ \end{cases}
+\]
+Only $V(\tau)$ less prior releases may be paid, and only to the fixed recipient. Additional transfers to the contract do not increase $P$.
 
 \section{Fees}\label{sec:gov-fees}
 
-The configured fee collector receives priority fees through protocol balance accounting; receiving those credits does not call its contract code. Permissionless settlement splits attributable receipts between the reward pot and treasury. Unexpected transfers are accounted separately. Base fees and any other enabled native-balance destruction are included in the supply accounting of Sec.~\ref{sec:evm-native-currency}. A positive base-fee floor is a custom execution validity rule, not merely a genesis initial value.
+Execution burns the base fee and credits priority fees to a designated collector. Let $F$ be its balance less outstanding treasury credits and amounts already reserved for rewards. Anyone may settle $F$ once. For treasury fraction $\lambda\in[0,1]$ the collector credits $\lfloor\lambda F\rfloor$ to the treasury and retains the rest in a separate reserve. This split covers all unallocated receipts. The reserve creates no individual reward claim and does not increase the available balance of the operator reward pool.
 
-\section{Economic Invariants}\label{sec:gov-invariants}
+\section{Rewards}\label{sec:gov-rewards}
 
-Governance checks parameter proposals when submitted, when executed and at each affected election, activation or withdrawal. Parameter changes cannot shorten protection already attached to collateral or bypass pending evidence.
-\begin{enumerate}
- \item A collateral reservation ends only after an authenticated acknowledgement that the stake no longer backs any active or prepared successor assignment. Let $R_\mathsf{ret}$ be that acknowledged retirement round.
- \item The earliest withdrawal is after $R_\mathsf{ret}+\Delta_\mathsf{hold}$. Require $\Delta_\mathsf{hold}>\Delta_\mathsf{ev}+\Delta_\mathsf{incl}+\Delta_\mathsf{exec}$, with all values in certified root rounds. The latter two are inclusion and processing allowances under the stated liveness assumptions. Unresolved timely evidence or an unprocessed inbox watermark blocks withdrawal even if these allowances are exceeded.
- \item Live certificate admission uses a round-denominated window $W_\mathsf{cert}\le\Delta_\mathsf{ev}<\Delta_\mathsf{hold}$. It verifies that the signer epoch was active at the claimed root round and that the round is not ahead of the imported origin. Historical authentication outside this window requires an authenticated checkpoint/ancestry path, not signatures of expired keys alone.
- \item Evidence verification keys remain available until every associated evidence and retirement obligation is discharged, even when they leave the ordinary certificate-admission cache. Retention is bounded by governed validator/transition/evidence limits and must not be curtailed to permit withdrawal.
- \item Positive weights, key uniqueness, minimum eligible set, checked total-weight arithmetic and the exact root/shard thresholds hold at every activation. Weight units and rounding are fixed by configuration.
- \item Emission plus outstanding credits never exceeds its allocated pool; rewards, treasury and bridge liabilities cannot spend one another's backing.
-\end{enumerate}
+A pool funded by its genesis allocation and explicit contributions pays PoS operators for assigned voting weight. PoA earns no on-chain reward. Running the paired EVM node creates no second entitlement. An assigned but idle validator earns the same amount as an equally weighted active validator. A quorum certificate cannot establish who failed to participate.
 
-The weak-subjectivity checkpoint freshness limit is a client policy measured in elapsed time, derived from the minimum real-time protection implied by configured round pacing and collateral retention. Changing pacing, churn or protection requires re-evaluating this limit. It is distinct from $W_\mathsf{cert}$ and the number of keys cached in EVM state. No safety claim relies on an unbounded epoch having a fixed duration.
+Partition ordinary progress into half-open intervals $I=[a,b)$ at acknowledged assignment boundaries, rate changes and multiples of a fixed length $G$ from the reward start. An unadopted candidate earns nothing. Acknowledgements determine the offsets even when received late. Settle in order only through certified progress for which the assignment and rate are final. A caller cannot choose the subdivision.
 
-\section{Upgrade and Delivery Boundaries}\label{sec:gov-delivery}
+Let $\rho$ be the release per $G$ progress units and $A$ the unallocated funding before settlement. For an interval of assignment $e$ credit its recorded operator payees according to
+\[
+ E(I)=\min\left(A,\left\lfloor\frac{\rho(b-a)}{G}\right\rfloor\right),\qquad
+ R_\nu(I)=\left\lfloor\frac{E(I)b_\nu}{W_e}\right\rfloor,\qquad
+ A'=A-\sum_{\nu\in\mathcal V_e} R_\nu(I).
+\]
+Since $\sum_\nu b_\nu=W_e$, total credits are at most $E(I)$. Rounding remainders stay available. Credit creation and advancement of the interval cursor are atomic, including when $A=0$. Replenishment cannot reopen a settled interval.
 
-Money custody, withdrawal accounting, allocation, wrapper and vault contracts are immutable in the initial profile. Stake custody and its fixed slash/exit rules are separated from election policy; changing policy cannot grant arbitrary withdrawal or arbitrary slashing authority. Policy changes have bounded permissions and timelocks. Changes to execution semantics, encodings, immutable custody or the proof relation require a versioned protocol upgrade or a new deployment with an explicit migration path. Parameter governance is not a treasury spending key.
+\section{Accountability}\label{sec:gov-slashing}
 
-PoA/TGE, bridge activation and authoritative PoS are separate gates. A valid token history can exceed the limits for redemption. Before authorizing a return burn, the holder must establish that an admitted route covers the complete history and settlement (Sec.~\ref{app:nb-history}). Future execution proofs, delegation, performance rewards and downtime penalties are optional upgrades, not implicit guarantees of the initial release.
+Anyone may submit evidence of conflicting root votes or of a quorum seal outside the signers' term under the predicates in Appendix~\ref{app:gov-evidence}. Admission requires timely execution. Accountability therefore assumes that a reporter can obtain the signatures and have the report executed in time. Neither local submission nor omission from a signature set proves an offence.
+
+Admission identifies the historical exposure, records the offence once, excludes the identity from subsequent ordinary elections and places a hold on each attributable lot. Let $P_i^0$, $P_i$, $C_i$ and $D_i$ denote lot $i$'s original principal, remaining principal, lifetime penalty cap and penalties already debited. Require $0\le D_i\le C_i\le P_i^0$. For the captured penalty fraction $\phi$, initialize the case budget $B=\lfloor\phi\sum_i P_i^0\rfloor$. Visit the attributable lots once in increasing identifier order and apply
+\[
+ d_i=\min(B,P_i,C_i-D_i),\qquad
+ (B,P_i,D_i)\gets(B-d_i,P_i-d_i,D_i+d_i).
+\]
+For cumulative debit $D=\sum_i d_i$ the reporter receives $\min(B_\mathsf{max},\lfloor\eta D\rfloor)$ for bounty fraction $\eta\in[0,1]$ and cap $B_\mathsf{max}$. The treasury receives the remainder of the debit. Incremental settlement credits only the increase in each entitlement. Splitting settlement or changing keys cannot increase either cap.
+
+\section{Retirement and Conservation}\label{sec:gov-invariants}
+
+A retirement record identifies the position and generation, commits to its complete exposure history and fixes $(p_\mathsf{ret},t_\mathsf{ret})$. Custody checks the history against its own records and rejects retirement before the last liability anchor. For a never-assigned position use an authenticated record after the retirement request with an empty exposure history. For each lot $i$ let $H_i$, $E_i$ and $T_i$ be the maxima of its captured progress holds, evidence deadlines and certified time floors over all closed obligations, including the report anchors of Appendix~\ref{app:gov-evidence}. Empty maxima are zero. Neither a later policy reduction nor repeated delivery can shorten or restart an obligation.
+
+\begin{ruledef*}{Maturity} \\
+ Require a complete authenticated record prefix, retirement of the exact generation, no outstanding assignment or reservation, all required closures and report anchors, and no unsettled evidence hold on the lot. With retirement hold $\Delta_\mathsf{ret}$ and time floor $T_\mathsf{ret}$ require
+ \[
+ p>\max(H_i,E_i,p_\mathsf{ret}+\Delta_\mathsf{ret}),\qquad
+ t\ge\max(T_i,t_\mathsf{ret}+T_\mathsf{ret}).
+ \]
+ Only then may custody convert the remaining principal once into credit for the withdrawal authority.
+\end{ruledef*}
+
+Stake custody and the reward pool maintain separate balance identities
+\[
+ B_\mathsf{stake}=\sum_i P_i+\sum_a C^\mathsf{stake}_a+U_\mathsf{stake},\qquad
+ B_\mathsf{pool}=A+\sum_a C^\mathsf{pool}_a+U_\mathsf{pool},
+\]
+where $C_a$ denotes unpaid credit and $U$ unsolicited surplus. A deposit increases balance and principal equally. A reservation changes neither. A penalty or maturity exchanges principal for equal credits. Reward settlement exchanges available funding for equal credits. Only the creditor may claim, and the debit and payment succeed or fail together. These transitions preserve both equalities by induction. A failed payment cannot block another creditor.
+
+\section{Limits of Governance}\label{sec:gov-delivery}
+
+Custody, vesting, wrapping and bridge vaults enforce their own immutable release conditions. Replacing election policy grants no right to their balances. Changes to the validity relation or immutable custody require an explicitly authorized protocol change or migration. A vote on economic parameters cannot alter the proof needed to redeem a claim (Sec.~\ref{app:nb-history}).
 
 \chapter{Governance Processes}\label{ch:gov-processes}
 
-Governance is divided into independent processes. The following sections define the interface between the platform and each process: the expectations on the process and the records it produces. This interface lets the Governance Body be replaced as a component, for example moving from Proof of Authority to Proof of Stake, without change to the consumers of its records.
+The following records describe the effects of governance decisions on the BFT Core and on individual partitions. A change to an aggregator assignment, partition description or sharding scheme takes effect only at a committed root epoch boundary. The corresponding shard record determines the first affected shard round.
 
 \section{Validator Assignment}\label{sec:gov-validator-assignment}
 
@@ -131,22 +220,20 @@ The process produces \emph{Validator Assignment Records}\index{Validator Assignm
 			3. & Shard Identifier           & $\sigma$      & $\bits{\le \mathcal{SH}.k}\opt$ \\\hline
 			4. & Epoch Number               & $e$           & $\uint{64}$                 \\\hline
 			5. & Epoch Switching Condition  & $\varphi_e$   & $\mathbb{L}$               \\\hline
-			6. & Validator identifiers and stakes& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \} \opt$ \\\hline
+			6. & Validator identifiers and weights& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \} \opt$ \\\hline
 			7. & Quorum Size (Voting power) & $k_e$         & $\uint{64} \opt$                 \\\hline
 			8. & Hash of Previous Record    & $h_{e-1}$     & $\hashtype$                \\\hline
 		\end{tabular}
 	\end{center}
 \end{table}
 
-Fields 2 and 3 are absent for a record addressing the BFT Core. The assignment of a particular validator is revoked by issuing a new record that no longer includes it.
+Fields 2 and 3 are absent for a record addressing the BFT Core. A validator loses its assignment when a successor record omitting it takes effect.
 
 If a shard or partition stops operating at the start of an epoch, the corresponding record has empty validator and quorum fields ($\{\nu, b_\nu\}_e = \bot \land k_e = \bot$). At all other times these fields are present.
 
 The Epoch Switching Condition for the BFT Core is the committed handoff of Sec.~\ref{sec:gov-trust-base}. A proposed root round is only an earliest activation bound. Shard switching is authorized by its committed technical record and assignment, not inferred from a local root clock.
 
-Quorum size is a sum of stakes. For the BFT Core, $k_e > \tfrac{2}{3}\sum b_\nu$. For a shard, $k_e > \tfrac{1}{2}\sum b_\nu$, since a shard attests to a predicate that the BFT Core orders and counts, for which an honest majority suffices.
-
-For the BFT Core under Proof of Stake, the record is the candidate of Sec.~\ref{sec:gov-election}, and the derivation of the Unicity Trust Base record from it is Sec.~\ref{sec:gov-trust-base}. For the enshrined EVM partition, the record is derived from the Unicity Trust Base of the same epoch (Sec.~\ref{sec:evm-validators}).
+For the BFT Core and paired EVM shard the quorum weights are those of Sec.~\ref{sec:gov-trust-base}. Aggregator shards use a strict majority of assigned identities. Table~\ref{ta:var} projects the identifiers and weights of the authenticated member records of Appendix~\ref{app:gov-candidate} for the BFT Core. The EVM assignment uses the corresponding paired keys (Sec.~\ref{sec:evm-validators}).
 
 \section{Aggregation Layer Partition Lifecycle Management}
 
@@ -171,7 +258,7 @@ This process creates, modifies and deletes partitions. The output is a Partition
 	\end{center}
 \end{table}
 
-The set of required fields depends on the operation. The switching condition is a shard round number, a BFT Core round number, or a shard epoch number.
+The set of required fields depends on the operation. The switching condition binds the authorized boundary and the affected shard epoch.
 
 \section{Shard Management}
 

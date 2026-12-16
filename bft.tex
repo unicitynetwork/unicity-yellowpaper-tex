@@ -746,7 +746,7 @@ If 2nd number is missing then return everything till head. It is possible, that 
 
 The Unicity Trust Base is a chain of records, one per epoch, containing the BFT Core validator set configuration and forming a verifiable root of trust. This protocol allows nodes to obtain Trust Base entries for a specified epoch range.
 
-Each Trust Base entry corresponds to one epoch and contains validator identities, stakes, quorum requirements, and cryptographic linkage to the previous epoch's entry through hashing and signatures. The chain structure enables verification: given an authentic base entry, subsequent entries can be verified by checking signatures and hash chains.
+Each Trust Base entry corresponds to one epoch and contains validator identities, effective weights, quorum requirements, and cryptographic linkage to the previous epoch's entry through hashing and signatures. The chain structure enables verification: given an authentic base entry, subsequent entries can be verified by checking signatures and hash chains.
 
 Nodes request Trust Base entries by specifying an epoch range. The response includes all entries from the starting epoch up to (and including) the ending epoch, or up to the latest available entry if no ending epoch is specified.
 
@@ -1303,12 +1303,7 @@ The wait must be reasonably small to not trigger TimeoutMsg messages from other 
 
 \subsubsection{Leader Election}
 
-Initially, a round-robin selection algorithm is used. In the roadmap there is stake weighted, unpredictable leader schedule.
-
-Reputation is taken into account while producing per-epoch validator set assignments, for lowering the chance of inactive or unstable validator becoming a leader. One validator should not be the leader in two consecutive rounds.
-
-Example: Take all validators. Remove one or more (fixed number) of the previous leaders. Remove all validators who did not participate in creation of the latest QC or TC. Pick one pseudo-randomly, and deterministically across all the validators, from the remainder.
-
+The leader schedule is deterministic for the installed assignment and round. The schedule uses the effective weights $b_\nu$ of Sec.~\ref{sec:gov-trust-base}. Omission from a quorum certificate changes neither eligibility nor weight.
 
 \chapter{Dynamic System}
 
@@ -1366,7 +1361,7 @@ Any BFT Core protocol leader can initiate an epoch change, given it has received
 		\begin{tabular}{|p{0.5cm}|p{8cm}|p{1.7cm}|p{3.5cm}|}\hline
 			No & Field                          & Notation  & Type                  \\\hline\hline
 			1. & Epoch number                   & $e$       & $\uint{64}$           \\\hline
-			2. & Validator identifiers and stakes& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \}$  \\\hline
+			2. & Validator identifiers and weights& $\{\nu, b_\nu\}_e$ & $\{ (\bytestr, \uint{64}) \}$  \\\hline
 			3. & Quorum size (Voting power)     & $k_e$     & $\uint{64}$           \\\hline
 			4. & Hash of state summary          & $r$       & $\hashtype$          \\\hline
 			5. & Hash of Change Record         & $h_{\mathsf{cr}}$ & $\hashtype$ \\\hline
@@ -1545,35 +1540,9 @@ Now, the node may submit a request to the Governance Body to be assigned again a
 If there is a double assignment before leaving then the validator must continue at the current shard. When eventually the validator gets dismissed, it must join according to the latest valid change record.
 
 
-\subsection{BFT Core Node, joining}
+\subsection{BFT Core Membership}
 
-\begin{shaded}
-  On receiving a change record:
-  \begin{enumerate}[nosep]
-    \item Obtain the current BFT Core configuration via the GetUnicityTrustBase RPC call
-    \item Validate the updated Unicity Trust Base
-    \item Make itself findable via the node discovery service
-    \item Start listening to BFT Core proposal messages.\\
-          On receiving a proposal where ProposalMsg.BlockData.Epoch is incremented and the epoch includes the node:
-          \begin{itemize}[nosep]
-            \item Use the BFT Core recovery protocol (GetStateMsg / StateMsg) to synchronize the state,
-            \item Process the proposal,
-            \item Start processing shard Certification Requests,
-            \item Continue as full BFT Core validator.
-          \end{itemize}
-  \end{enumerate}
-\end{shaded}
-
-\subsection{BFT Core Node, leaving}
-
-A BFT Core node may leave the active validator set after performing a successful epoch change, where this node is not a member of the new validator set anymore. The node is responsible for successful hand-over: by making its state available to the new joining nodes briefly after the beginning of the next epoch, and offering the Unicity Trust Base distribution service without limitations to all current and near-future validators.
-
-A BFT Core node (more specifically, the operator of the node) can initiate the leaving process by sending a specific ``unassign transaction'' to the Governance Body. Processing may take arbitrary time, and the unassignment may happen for other reasons as well. BFT Core validators are strongly encouraged to not drop off without executing the unassignment process.
-
-\begin{ruledef*}
-  BFT Core Node must keep running until the next epoch's Unicity Trust Base entry gets committed.
-\end{ruledef*}
-
+Figure~\ref{fi:gov-lifecycle} gives the joining and leaving conditions for a validator and its paired EVM node. A proposal announcing a new epoch is insufficient to start voting. The joining node verifies the signed trust-base history and the certified state it extends. The departing node remains responsible until the committed switch, after which it must cease signing for the retired assignment. State transfer may continue after that point.
 
 \section{Dynamic Data Structures}
 
@@ -1719,7 +1688,7 @@ The Unicity Trust Base Record is defined by Table~\ref{ta:t-drc}.
 			1. & Network instance identifier     & $\alpha$       & $\mathbb{A}$ (invariant)   \\\hline
 			2. & Epoch number                    & $e$            & $\uint{64}$                \\\hline
 			3. & Epoch starting round            & $n_e$          & $\uint{64}$                \\\hline
-			4. & Validator identifiers and stakes& $\{\nu, b_\nu\}_e$& $\{ (\bytestr, \uint{64}) \}$\\\hline
+			4. & Validator identifiers and weights& $\{\nu, b_\nu\}_e$& $\{ (\bytestr, \uint{64}) \}$\\\hline
 			5. & Quorum size (voting power)      & $k_e$          & $\uint{64}$                \\\hline
 			6. & Hash of state summary           & $r$            &  $\hashtype$              \\\hline
 			7. & Hash of related change record   & $h_{\mathsf{cr}}$& $\hashtype$             \\\hline
@@ -1729,12 +1698,9 @@ The Unicity Trust Base Record is defined by Table~\ref{ta:t-drc}.
 	\end{center}
 \end{table}
 
-Fields 1, 2, 4 and 5 are copied from the referenced Governance Record. Under Proof of Authority governance (Sec.~\ref{sec:gov-poa}) every stake is $1$. Under Proof of Stake governance the stakes are the bonded amounts of the epoch's validators as elected by the Governance Body (Sec.~\ref{sec:gov-election}), and the record is derived from the certified candidate as in Sec.~\ref{sec:gov-trust-base}.
+Fields 1, 2, 4 and 5 derive from the certified governance result (Sec.~\ref{sec:gov-trust-base}). In the member field, $\nu$ encodes the root identity and its verification key. The value $b_\nu$ is the effective voting weight. PoA assigns unit weights. Under PoS use the quantized weights of Appendix~\ref{app:gov-candidate}. The change-record hash commits to the associated election data.
 
-Unicity Trust Base is a chain of records defined by Table~\ref{ta:t-drc}.
-
-In the PoS-capable version, the member field of Table~\ref{ta:t-drc} includes each signing key and accountable staking identity as well as node identifier and effective weight; it is not a legacy identifier/weight pair with an unauthenticated key lookup. The PoS-capable protocol version must distinguish canonical trust-base body identity from its endorsement witnesses (Appendix~\ref{app:gov-trust-base}), bind complete signing-key records, and use checked effective-weight arithmetic throughout. Root QC and timeout-certificate formation and verification sum unique signer weights. The timeout amplification threshold is weight greater than the configured Byzantine weight bound. Shard attestation and impossibility checks use the weights of that shard's assignment. Legacy unit-weight networks retain their versioned rules; changing a stake validation constraint alone does not enable PoS.
-
+The Unicity Trust Base is a chain of these records. The hash of each canonical body excludes its signature witnesses (Appendix~\ref{app:gov-trust-base}). Root quorum certificates and timeout certificates count each valid signer once at its assigned weight. Timeout amplification requires weight greater than the configured Byzantine weight bound. Shard attestations and quorum impossibility checks use the corresponding shard assignment.
 
 Unicity Seal is a record signed by the validator set of the respective epoch as defined in \ref{ch:m-rc}, with an additional requirement of using the required multi-party signature scheme.
 

@@ -1,6 +1,6 @@
 \chapter{Enshrined EVM Partition and Governance Records}\label{app:evm}
 
-This appendix defines the protocol requirements for staged implementation. Deterministic CBOR structures (Appendix~\ref{app:encodings}) are consumed completely. A release pins its wire version, limits, addresses and execution rules before activation; the current Engine API adapter is not presumed to implement these additions.
+The execution profile fixes the encodings, limits, addresses and execution rules. Consume deterministic CBOR structures (Appendix~\ref{app:encodings}) completely.
 
 \section{Partition Configuration}\label{app:evm-config}
 
@@ -30,7 +30,7 @@ The chain ID is assigned and checked against existing network allocations; a tru
 
 The EVM-specific input is $(n,e,h',h,t,h_b)$ with $h_b$ a 32-byte string or null. The wire profile defines request-size fields from canonical serialized data, separately from Ethereum gas and transaction counts; their names must not be used to infer a different unit. Quiet/repeat requests carry no newly executed block. Every successful block includes the system operation even when the ordinary transaction count is zero.
 
-Attested verification enforces the record's extension and quiet-round constraints and requires weighted matching requests. Witness and succinct verification additionally establish the full relation of Sec.~\ref{sec:evm-validity}, including the root input commitment and configured forced-inbox relation. The verification key and execution configuration hash are public bindings. Absence or failure of a required proof never falls back to attestation.
+Attested verification enforces the record's extension and quiet-round constraints and requires weighted matching requests. Witness and succinct verification additionally establish the full relation of Sec.~\ref{sec:evm-validity}, including the root input commitment. The verification key and execution configuration hash are public bindings. Absence or failure of a required proof never falls back to attestation.
 
 \section{Round Parameter Derivation}\label{app:evm-round-params}
 
@@ -75,9 +75,8 @@ System work consumes a separate deterministic budget $g_\mathsf{sys}$, reserved 
 root origin & latest imported root round, epoch, time, tree root and certified EVM state\\
 assignment & committed identities, effective weights, thresholds and body hash\\
 transition cursor & last acknowledged handoff; ordered import with no gaps\\
-reward cursor & last accounted root interval; no signer-based participation counters\\
+progress & ordinary root progress and certified time\\
 trust-base history & recent bodies plus all bodies required for outstanding liabilities\\
-inbox watermark & committed enqueue and acknowledged consumption positions when enabled\\
 \end{longtable}
 
 A duplicate input cannot advance cursors twice. A repeat UC does not create a second reward claim for an already imported interval. The source is the certificate authorizing the proposed shard round, not the newest message locally observed. Alternative valid signature subsets for that statement yield identical state.
@@ -105,42 +104,60 @@ Certificate verification sums unique authorized signer weights, checks the epoch
 
 \section{Genesis State}\label{app:evm-genesis}
 
-The allocation manifest lists every balance, including a small disclosed bootstrap allocation to EOAs that pay for first claims and transactions. Contract and EOA allocations together equal $S_0$ exactly. Predeploy bytecode, storage, addresses, fork rules and build artifacts are reproducible.
+The genesis commitment fixes the network, initial assignment, contract rules and allocation (Table~\ref{ta:evm-genesis}). The allocations sum to $S_0$ exactly, including the disclosed balances of accounts that can pay for initial transactions. Amounts are integers in the smallest native denomination.
 
-\begin{longtable}{p{3.2cm}p{7.0cm}p{3.0cm}}
-\caption{Contracts and activation scope.}\label{ta:evm-genesis}\\
-\textbf{Contract} & \textbf{Role} & \textbf{Upgrade rule}\\ \hline
+\begin{longtable}{p{3.4cm}p{5.7cm}p{4.0cm}}
+\caption{State and authority of governance contracts.}\label{ta:evm-genesis}\\
+\textbf{Contract} & \textbf{State} & \textbf{Authority}\\ \hline
 \endfirsthead
-\textbf{Contract} & \textbf{Role} & \textbf{Upgrade rule}\\ \hline
+\textbf{Contract} & \textbf{State} & \textbf{Authority}\\ \hline
 \endhead
-seal registry & authenticated root state and cursors & protocol upgrade\\
-WUCT & wrapped native balance & immutable\\
-fee collector & accounts priority fees and split credits & immutable custody\\
-treasury & independent, timelocked spending & immutable custody\\
-emission pool & capped release of genesis allocation & immutable custody\\
-allocation contracts & disclosed release schedules & immutable\\
-stake custody & bonded reservations, slash and exit rules & immutable\\
-epoch policy & election with bounded authority & timelocked policy\\
-slashing verifier & objective evidence interface & pinned custody permission\\
-parameter governance & validates bounded policy updates & timelocked policy\\
-forced inbox & ordered queue and acknowledgements & protocol upgrade\\
-bridge vault & native custody and redemption & immutable\\
+Seal registry & origin, clocks and record history & certified root decisions\\
+Validator registry & identities, election rule, changes and results & owner proofs, governance and certified boundaries\\
+Governor & signers, threshold and sequence & threshold authorization and delayed succession\\
+Election & eligibility and candidate snapshot & published selection rule\\
+Policy & economic terms and rate history & delayed, bounded revision\\
+Stake custody & principal, exposures and credits & owner deposits, certified records and verified cases\\
+Evidence & offences, exclusions and holds & historical signatures and settlement\\
+Reward pool & funding, interval cursor and credits & authenticated assignments and rates\\
+Fee collector & treasury credit and reserve & fixed split of receipts\\
+Vesting & principal and releases & fixed schedule and payee\\
+Wrapper and vaults & backing and redeemed claims & corresponding redemption rules\\
 \end{longtable}
-
-PoS and bridge contracts may be deployed later at reserved addresses under an explicit activation. Unused addresses confer no authority. Deploying a new policy cannot replace immutable custody checks. A defect in immutable code requires a specified migration or coordinated protocol upgrade; immutability is not a claim that defects cannot occur.
 
 \section{Candidate Record}\label{app:gov-candidate}
 
-A versioned candidate body contains
+An open registry result has the logical form
 \[
- c=(v,\alpha,\beta,\sigma,e+1,j,S_e,n_\mathsf{snap},r_\mathsf{obs},
-       A_\mathsf{min},h_e,h_\mathsf{cfg},\mathsf{members},k_\mathsf{root},k_\mathsf{shard}),
+ c=(\alpha,\beta,\sigma,e+1,j,h_e,h_\mathsf{cfg},h_\mathsf{snap},
+      \mathsf{members},h_\mathsf{exp},h_\mathsf{changes}).
 \]
-where $j$ is the attempt number and $h_e$ the preceding trust-base body hash. The complete member records bind staking identity, node identity, consensus public key and effective weight, ordered bytewise by canonical identity. $A_\mathsf{min}$ is an earliest activation bound, not an actual epoch start. The snapshot operation writes $H(c)$ to fixed slot $\kappa_c$ at the configured epoch-manager account and retains the body for retrieval. Its storage proof, not an unauthenticated event, establishes authenticity.
+Here $j$ identifies the attempt, $h_e$ the preceding trust-base body, and the remaining hashes commit to the rules, snapshot, exposures and bound changes. Order members by stable identity. Each record binds the identity, generation, node identifiers, distinct signing keys, raw and effective weights and operator payee. Verify the complete result against the registry commitment in the certified EVM state. An earlier result for the same epoch cannot replace the open one.
 
-Weights are unsigned 64-bit counts of a configured atomic UCT denomination $u$. Eligible collateral must reserve at least $u\,b_\nu$ per assignment. The profile defines flooring, minimum effective weight, maximum individual/total weight and overflow rejection; fractional residual collateral has no extra voting power. Sum and threshold computation use checked wide intermediates. No agent silently rescales the contract's result.
+\paragraph*{Effective weight.}
+For a PoS committee of size $m$ let $X=\sum_\nu x_\nu$ and let $B>m$ bound the committed total. Reject empty committees, zero weights and totals outside $\uint{64}$. Use checked integer arithmetic and set
+\[
+ s=\begin{cases}1& X\le B,\\
+ \lceil X/(B-m)\rceil& X>B,\end{cases}
+ \qquad b_\nu=\max(1,\lfloor x_\nu/s\rfloor).
+\]
+Thus $1\le b_\nu\le x_\nu$. For $X>B$, $\sum_\nu b_\nu\le X/s+m\le B$. Leader selection, both quorum calculations and reward distribution use the same $b_\nu$. The fault bound applies after this conversion. A restored assignment retains its original weights and payees.
+
+\paragraph*{Continuity.}
+For predecessor $O$ and proposed successor $S$ let $U$ contain the common identities with unchanged node identifiers and signing keys. A payee change alone preserves membership in $U$. Write $d=|O|-|U|$, $a=|S|-|U|$ and $w_C(\nu)=b^C_\nu/W_C$ for each committee $C$, extending by zero outside $C$. Require
+\[
+\begin{aligned}
+ N_\mathsf{min}\le |S|\le N_\mathsf{max},\quad
+ d+a&\le M,\qquad 3\max(d,a)<\min(|O|,|S|),\\
+ \sum_{\nu\in O\cup S}|w_S(\nu)-w_O(\nu)|&\le D_\mathsf{max},\\
+ \sum_{\nu\in U}w_C(\nu)&>2/3\qquad (C\in\{O,S\}).
+\end{aligned}
+\]
+A key replacement counts as both a departure and an arrival. These limits constrain each transition. They do not establish honest behaviour or bound cumulative change over many epochs.
 
 \section{Trust Base Record Derivation}\label{app:gov-trust-base}
+
+Verify the governance UC and registry proof against the expected network, shard, configuration, predecessor and attempt. Check canonical member order, unique bindings, admissible weights, thresholds, continuity and the legality of each bound change. The election result supplies the proposed members. The committed handoff determines the actual start round and state summary (Table~\ref{ta:gov-derive}).
 
 \begin{longtable}{p{3.6cm}p{9.6cm}}
 \caption{Candidate and handoff to trust-base body.}\label{ta:gov-derive}\\
@@ -148,45 +165,30 @@ Weights are unsigned 64-bit counts of a configured atomic UCT denomination $u$. 
 \endfirsthead
 \textbf{Field} & \textbf{Source}\\ \hline
 \endhead
-network, epoch & verified candidate and expected successor\\
-epoch start & actual boundary fixed by committed handoff\\
-members and weights & complete candidate member records\\
-root threshold & $\lfloor2\sum b_\nu/3\rfloor+1$\\
-state summary & agreed frozen transition state\\
-change-record hash & candidate body hash and committed handoff binding\\
-predecessor hash & canonical body identity of the current trust base\\
-endorsement & old-epoch unique signer weight meeting the old root threshold\\
+Network and epoch & verified network and expected successor\\
+Epoch start & actual committed boundary\\
+Members & root identities, verification keys and effective weights\\
+Root threshold & $\lfloor 2W_{e+1}/3\rfloor+1$\\
+State summary & certified boundary state including the EVM checkpoint commitment\\
+Change-record hash & commitment to the result and handoff\\
+Predecessor hash & canonical body identity of the current trust base\\
 \end{longtable}
 
-An agent verifies the account/storage proof for $(a_\mathsf{em},\kappa_c,H(c))$ against the certified governance state and submits the candidate as a proposed root transition. It need not recompute election. An independently implemented election is useful for testing the contract, not an alternative root authority. Endorsements compose only after consensus has selected the same handoff body. The signature domain binds network, protocol version, predecessor and transition attempt. Endorsement serialization is separate from body identity.
-
-The root validates transition legality on proposal and commit. Runtime configuration APIs transport evidence; they cannot select or activate an uncommitted epoch. The wire version must reconcile root pipelining, old-quorum endorsement and actual activation without requiring a signature over unknown future state. Until that state machine is implemented and validated, automatic PoS handoff is disabled.
+Every successor entry requires a predecessor quorum authenticating the same body before the switch. The signature domain binds the network, protocol version, predecessor and transition attempt. Signature subsets do not change the body hash. Keep the signed history compact by committing to the checkpoint and election data. The full state, exposure history and proof witnesses remain separate. An authenticated checkpoint and verified subsequent history suffice to identify the installed authority (Sec.~\ref{sec:evm-evidence}).
 
 \section{Evidence}\label{app:gov-evidence}
 
-Double-signing evidence carries two complete vote statements and their signatures, plus the accountable validator identity. Verification authenticates the canonical \texttt{VoteInfo} hash inside signed \texttt{LedgerCommitInfo}, then extracts the \emph{voting} epoch and round from \texttt{VoteInfo}. It does not confuse them with the seal's older committed round. A non-committing vote may have empty commit fields and is still accountable through its authenticated voting metadata.
+Evidence must execute against authenticated historical assignments. Verify the network, signing domain, epoch, key and exposure. A reservation that never took effect creates no signing liability. Keep the keys and exposures available through the last associated deadline and settlement, independently of any cache for ordinary certificate admission.
 
-The initial slashable relation requires the same network, protocol/message domain, accountable key, voting epoch and voting round, with different canonical signed vote statements that the root safety rules prohibit signing together. Repeated encodings, malleable signatures or duplicate delivery of one statement are not two votes. Different message domains and different voting rounds are not this offense. The PoS vote-signing profile binds network and message domain inside the signed preimage, including non-committing votes. A caller-supplied domain is not authentication. Legacy votes use their explicit legacy rules and cannot be reinterpreted as domain-bound PoS votes. The builtin returns authenticated conflict identifiers; custody checks the historical key/reservation binding and records an offense identifier once.
+\paragraph*{Equivocation.}
+Verify two distinct canonical root vote statements signed by the same key for the same voting epoch and round. The authenticated voting round, including for a vote that commits nothing, determines the offence. A vote may refer to a different commit round. Identify the offence by deployment, kind, key, voting epoch and voting round. Reordering the pair, changing the signature encoding or supplying a third vote creates no new case.
 
-Evidence is timely if executed within $\Delta_\mathsf{ev}$ root rounds of the offense or if its complete payload was committed to the forced inbox within that window. Mere local submission or an unavailable hash does not preserve timeliness. A timely queued case prevents related retirement withdrawal until processed. Bounties and total penalties are bounded by attributable collateral, with no double debit across rotated keys.
+For an ordinary vote at round $r$ require $p\le p(e,r)+\Delta_\mathsf{ev}$. For a vote beyond the last ordinary round of a closing assignment, the deadline is open until certified closure and then inclusive through $p_\mathsf{close}+\Delta_\mathsf{end}$. The first authenticated closure fixes its progress and time.
 
-Absence from a QC or timeout certificate is not objective downtime evidence. No initial contract accepts it for jailing or slashing.
+\paragraph*{Seal outside the term.}
+Verify consecutive installed epochs and the closure binding the predecessor's terminal root $R$ to this successor. Once the successor is known, the first authenticated opening of that closure fixes a report anchor $(p_0,t_0)$. Require a seal of the predecessor epoch with commit round at least the successor start and root different from $R$. Verify a predecessor quorum on that seal, including the charged key. The offence identifier binds the deployment, kind, epoch, signed statement digest and key, independently of the reporter and quorum subset. A repeated commitment to $R$ alone cannot establish when it was signed. This evidentiary limit grants no permission to sign after retirement.
 
-\section{Forced Inclusion}\label{app:gov-forced-inclusion}
-
-The root commits a bounded ordered queue for the governance shard. Its sequence number, payload digest, admission round and consumption watermark form a separately domain-separated extension of certified root data. A local HTTP response or shard statistics field alone is not a consensus enqueue.
-
-Before admission, the root checks network/chain and signature syntax, supported transaction type, maximum encoded bytes and gas, per-sender and global queue limits, and the admission charge or reserved fee credit. It does not execute application logic or predict future balances. Full payloads are disseminated before enqueue votes, retained until certified consumption and a recovery horizon, and retrievable by joining nodes. The admission-credit mechanism and its anti-spam cost must be specified before enabling the endpoint.
-
-The initial service processes a FIFO prefix within a reserved per-block forced gas budget $g_\mathsf{fi}$, with every admitted transaction's declared gas limit at most $g_\mathsf{fi}$. The total budget obeys
-\[
- g_\mathsf{sys}+g_\mathsf{fi}+g_\mathsf{ordinary}\le g_\mathsf{max}.
-\]
-After system import and before discretionary transactions, followers independently determine the due prefix and execute its valid entries in order. Admission bounds and reserved capacity determine a published worst-case $K$ in produced EVM blocks, including input-observation lag; a root-round allowance also requires a bounded EVM progress assumption.
-
-An entry that is invalid at its deterministic turn (nonce already used, insufficient balance, fee cap below the current base fee, or incompatible activated rules) is consumed with an authenticated rejection reason and normal validation semantics; it cannot make all future blocks invalid. An executable transaction that reverts consumes gas and has the usual failed receipt. Validity is evaluated before discretionary transactions can change its preconditions. A higher nonce may be rejected rather than blocking FIFO progress. Users can resubmit corrected transactions.
-
-The next EVM certification authenticates processed sequence numbers and results; the root verifies the acknowledgement and advances its consumption watermark exactly once. Retries, duplicate transactions, epoch changes and crashes preserve queue ordering and charges. Local receipt of a request is not a liveness promise: bounded inclusion assumes root enqueue progress and enough honest execution weight producing blocks. A root quorum failure cannot be repaired by this queue.
+Admit the report while $p\le p_0+\Delta_\mathsf{end}$ \emph{or} $t\le t_0+T_\mathsf{report}$. Both windows must expire before release. For every closed exposure use the later of its last ordinary progress and closure progress as the progress anchor. Apply its captured holds and evidence windows from that anchor and its certified time floor from closure. At the report anchor apply the same holds, windows and time floor again, taking the later deadline in each dimension. Take maxima over all obligations as in Sec.~\ref{sec:gov-invariants}.
 
 \section{Execution Proof Export}\label{app:evm-proof-export}
 
@@ -198,27 +200,24 @@ An alternative for permanent storage commitments, such as a lock digest, is a fr
 
 \section{Parameters}\label{app:gov-params}
 
-All consensus deadlines below are certified root rounds unless expressly stated otherwise. A deployment publishes values and the invariants of Sec.~\ref{sec:gov-invariants} before activation.
+A network specifies its election cadence in ordinary progress and certified time. Illustrative mainnet targets are one to two weeks per epoch and about ten seconds per EVM block. A test network can use twenty minutes and one second respectively. These are scheduling targets. They give no upper bound on the time to the next handoff.
 
-\begin{longtable}{p{3.2cm}p{6.4cm}p{3.6cm}}
+\begin{longtable}{p{3.1cm}p{5.7cm}p{4.3cm}}
 \caption{Governance parameters.}\label{ta:gov-params}\\
 \textbf{Parameter} & \textbf{Meaning} & \textbf{Constraint}\\ \hline
 \endfirsthead
 \textbf{Parameter} & \textbf{Meaning} & \textbf{Constraint}\\ \hline
 \endhead
-$L$ & target interval between snapshots & progress target, not fixed duration\\
-$\Delta_\mathsf{act}$ & minimum snapshot-to-activation allowance & committed handoff still required\\
-$\Delta_\mathsf{hold}$ & protection after acknowledged retirement & exceeds evidence and processing allowances\\
-$\Delta_\mathsf{ev}$ & evidence commitment window & timely inbox cases remain protected\\
-$\Delta_\mathsf{incl},\Delta_\mathsf{exec}$ & inclusion and processing allowances & overruns never unlock unresolved liabilities\\
-$W_\mathsf{cert}$ & live certificate age & less than retirement protection\\
-$N_\mathsf{min},N_\mathsf{max}$ & eligible assignment bounds & nonempty safe set required\\
-$b_\mathsf{min},u$ & self-bond minimum and weight unit & deterministic checked conversion\\
-$\rho_e$ & emission per root round & pool-limited, non-performance policy\\
-$\phi_\mathsf{ds}$ & objective slashing fraction & bounded by attributable collateral\\
-$K$ & forced-inclusion bound & produced EVM blocks, conditional on progress\\
-$g_\mathsf{fi}$ & reserved forced execution work & bounded within total block capacity\\*
-$B_\mathsf{verify}$ & direct verification budget & deployment-pinned or versioned relation\\
+$D_p,D_t$ & governance delays in progress and certified seconds & both must elapse\\
+$N_\mathsf{min},N_\mathsf{max}$ & committee size limits & positive, target in range\\
+$M,D_\mathsf{max}$ & binding turnover and weight distance limits & per transition\\
+$b_\mathsf{min},u,B$ & minimum self-bond, bond unit and effective weight bound & positive, $B>N_\mathsf{max}$\\
+$\rho,G$ & reward per interval and grid length & $\rho\ge0$, $G>0$\\
+$\lambda,\phi,\eta$ & treasury, penalty and bounty fractions & each in $[0,1]$\\
+$\Delta_\mathsf{ev},\Delta_\mathsf{end}$ & ordinary and closing evidence windows & inclusive in progress\\
+$\Delta_\mathsf{ret}$ & retirement hold in progress & exceeds both windows\\
+$T_\mathsf{report}$ & time to report a seal outside the term & certified seconds\\
+$T_\mathsf{ret}$ & retirement floor in certified seconds & includes reporting and settlement margins\\
 \end{longtable}
 
-Downtime thresholds and penalties have no initial active values. A checkpoint freshness policy is published in elapsed-time units separately from these execution parameters. Changes to timing, key retention or churn require reviewing the checkpoint policy and preserving existing collateral obligations.
+The limits in Table~\ref{ta:gov-params} apply at activation. Each progress hold strictly exceeds the corresponding evidence window. Each certified time floor covers $T_\mathsf{report}$ plus a positive settlement margin. Recheck both constraints at each policy revision. The client checkpoint freshness limit is a separate elapsed-time bound. Review it whenever pacing, turnover or liability protection changes.
