@@ -1,26 +1,26 @@
 \chapter{Asset Bridging}\label{app:bridging}
 
-This appendix specifies the concrete data structures and abstract algorithms of external asset bridging introduced in Sec.~\ref{sec:bridged-assets}. The presentation is chain-independent: the external settlement chain is abstracted as a contract with persistent storage and a succinct-proof verifier (an account-based EVM chain is the motivating instance). Cryptographic primitives are treated as black boxes: the hash $H$ is $\mathsf{SHA\text{-}256}$ over deterministic CBOR (Appendix~\ref{app:encodings}), the authenticated set reuses the sparse Merkle tree of Appendix~\ref{app:rsmt}, and the proof system is specified by its interface only (Sec.~\ref{app:bridging-primitives}).
+The external bridge (Secs.~\ref{app:bridging-primitives} to \ref{app:bridging-params}) relies on external finality for deposits and a succinct proof for returns. The native bridge (Sec.~\ref{app:bridging-enshrined}) uses separate certificates under the same root authority for EVM execution and aggregation. Its vault checks lineage and payment history without a succinct proof.
 
-All multi-field hash inputs are CBOR arrays in the stated field order; all structures use deterministic CBOR and MUST be consumed completely, rejecting non-canonical encodings, wrong tags, wrong field counts or types, and trailing bytes, as elsewhere in this specification.
+Write $H$ for SHA-256 and $H_\mathsf{E}$ for Keccak-256. Multiple arguments of $H$ denote a deterministic CBOR array (Appendix~\ref{app:encodings}). A single encoded byte string as hash input denotes its exact bytes. Write $H_\mathsf{E}^{\mathsf{abi}}$ for Keccak-256 of the canonical EVM ABI encoding of the listed fields, expanding record fields in order. All encodings require canonical types, tags and lengths, complete consumption and checked arithmetic.
 
 \section{Cryptographic Primitives}\label{app:bridging-primitives}
 
-\paragraph{Succinct proof system.}
-A proof system for an NP relation $\mathfrak{R}$ is a pair of algorithms over a public statement $\mathsf{x}$ and a private witness $\mathsf{w}$:
+\paragraph*{Succinct proof system.}
+A proof system for an NP relation $\mathfrak{R}$ is a pair of algorithms over a public statement $\mathsf{x}$ and a private witness $\mathsf{w}$, with interfaces
 \[
 \Pi \gets \mathsf{Prove}(\mathsf{x},\mathsf{w}), \qquad
 \mathsf{Verify}(\mathsf{vk},\mathsf{x},\Pi) \in \bool,
 \]
-with a verification key $\mathsf{vk}$ that pins the relation. It MUST satisfy:
+where the verification key $\mathsf{vk}$ fixes the relation. The required properties are as follows.
 \begin{itemize}
-  \item \textbf{Completeness}: if $(\mathsf{x},\mathsf{w}) \in \mathfrak{R}$ then $\mathsf{Verify}(\mathsf{vk},\mathsf{x},\mathsf{Prove}(\mathsf{x},\mathsf{w}))=1$.
-  \item \textbf{Knowledge soundness}: a prover that makes $\mathsf{Verify}$ accept knows a witness $\mathsf{w}$ with $(\mathsf{x},\mathsf{w}) \in \mathfrak{R}$, except with negligible probability.
-  \item \textbf{Succinctness}: the cost of $\mathsf{Verify}$ is constant in $|\mathsf{w}|$ (in particular independent of token-history length and batch size).
+  \item \textbf{Completeness.} If $(\mathsf{x},\mathsf{w}) \in \mathfrak{R}$ then $\mathsf{Verify}(\mathsf{vk},\mathsf{x},\mathsf{Prove}(\mathsf{x},\mathsf{w}))=1$.
+  \item \textbf{Knowledge soundness.} A prover that makes $\mathsf{Verify}$ accept knows a witness $\mathsf{w}$ with $(\mathsf{x},\mathsf{w}) \in \mathfrak{R}$, except with negligible probability.
+  \item \textbf{Succinctness.} The cost of $\mathsf{Verify}$ is constant in $|\mathsf{w}|$ (in particular independent of token-history length and batch size).
 \end{itemize}
-The external vault hard-codes $\mathsf{vk}$; $\mathsf{x}$ is supplied on-chain and $\mathsf{w}$ never leaves the prover.
+The external vault fixes $\mathsf{vk}$ and checks $\mathsf{x}$ on chain. The witness need not be public.
 
-\paragraph{Nullifier accumulator.}
+\paragraph*{Nullifier accumulator.}
 An authenticated set $\mathcal{D}$ over $\bytes{32}$ is summarized by a root $A = \mathsf{Root}(\mathcal{D}) \in \bytes{32}$, with empty-set root $A_\emptyset$, and operations
 \[
 \begin{aligned}
@@ -28,104 +28,73 @@ An authenticated set $\mathcal{D}$ over $\bytes{32}$ is summarized by a root $A 
 &\mathsf{Insert}(A,\eta,w) \to A',
 \end{aligned}
 \]
-where $w$ is a membership-state witness. Required properties: $\mathsf{VerifyNonMember}(A,\eta,w)=1$ certifies $\eta \notin \mathcal{D}$ under root $A$; $\mathsf{Insert}$ returns the root of $\mathcal{D}\cup\{\eta\}$; and it is infeasible to produce a valid non-membership witness for an element already inserted. The set is realizable by the sparse Merkle tree of Appendix~\ref{app:rsmt} keyed by $\eta$ (its inclusion and non-inclusion certificates implement $\mathsf{VerifyMember}$/$\mathsf{VerifyNonMember}$).
+where a valid witness $w$ establishes $\eta\notin\mathcal D$. Insertion returns the root of $\mathcal D\cup\{\eta\}$. Under the binding assumption, no efficient prover can establish absence of an inserted element except with negligible probability.
 
-\paragraph{Batch insertion is ordered.}
-Inserting a sequence $\langle\eta_1,\ldots,\eta_B\rangle$ applies $\mathsf{Insert}$ one element at a time, threading the root. The witness $w_k$ for $\eta_k$ MUST be valid against the intermediate root \emph{after} $\eta_1,\ldots,\eta_{k-1}$ have been inserted, not against the starting root. A witness builder therefore simulates the batch insertions in order; a witness computed against $A_\mathsf{old}$ is valid only for $\eta_1$.
+\paragraph*{Ordered insertion.}
+For a batch $\langle\eta_1,\ldots,\eta_B\rangle$, let $A_0=A_\mathsf{old}$. Verify each $w_k$ against $A_{k-1}$ before computing $A_k=\mathsf{Insert}(A_{k-1},\eta_k,w_k)$. Thus each proof covers the effects of all preceding insertions.
 
 \section{Configuration and Domain Separators}\label{app:bridging-config}
 
-A bridge deployment fixes a configuration
+An external deployment fixes
 \[
-\mathcal{C} = (\chi,\; a_\mathsf{V},\; a_\mathsf{A},\; \mathsf{ty},\; \mathsf{aid},\; d_\mathsf{lock},\; d_\mathsf{nul},\; t_\mathsf{reason}),
+\begin{aligned}
+\mathcal C &= (\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid},
+ t_\mathsf{reason},d_\mathsf{lock},d_\mathsf{nul}),\\
+h_\mathsf{cfg} &= H_\mathsf{cfg}(\mathcal C)
+ = H_\mathsf{E}^{\mathsf{abi}}(\mathsf{CFG\_DOMAIN},\mathcal C).
+\end{aligned}
 \]
-where $\chi$ is the external chain identifier, $a_\mathsf{V}$ the vault address, $a_\mathsf{A}$ the external asset (token contract) address, $\mathsf{ty}$ the bridged token type, $\mathsf{aid}$ the asset identifier read by $\Call{Assets}{\mathsf{ty},\auxd'}$ (Sec.~\ref{sec:asset-structure}), $d_\mathsf{lock}$ and $d_\mathsf{nul}$ are the lock-digest and nullifier domain separators, and $t_\mathsf{reason}$ is the CBOR semantic tag of the return reason. The \emph{configuration hash} is
-\[
-h_\mathsf{cfg} = H_\mathsf{cfg}(\mathcal{C})
-= H(\mathsf{CFG\_DOMAIN},\; \chi,\; a_\mathsf{V},\; a_\mathsf{A},\; \mathsf{ty},\; \mathsf{aid},\; d_\mathsf{lock},\; d_\mathsf{nul},\; t_\mathsf{reason}).
-\]
-The vault MUST derive $h_\mathsf{cfg}$ and its custody asset $a_\mathsf{A}$ from the \emph{same} configuration value at deployment, so that the asset the proof validates against and the asset the vault pays out cannot diverge. $\mathsf{CFG\_DOMAIN}$ is fixed by this specification; $d_\mathsf{lock}$, $d_\mathsf{nul}$, and $t_\mathsf{reason}$ are deployment-pinned fields. In algorithms below, $\mathsf{LOCK\_DOMAIN}$, $\mathsf{NUL\_DOMAIN}$, and $\mathsf{REASON\_TAG}$ denote the corresponding fields of the already-bound $\mathcal{C}$.
-
-Note that $\mathcal{C}$ pins \emph{which} asset identifier is bridged but not how $\Call{Assets}{\mathsf{ty},\auxd'}$ decodes it (Sec.~\ref{sec:asset-structure}) --- that decoding is fixed by the token type $\mathsf{ty}$ itself and must be identical across every independent implementation that mints, backs, or returns the bridged token.
+Here $\chi$ identifies the chain, $a_\mathsf{V}$ the vault and $a_\mathsf{A}$ the asset contract. Separate hashes of the chain family, chain identifier and asset address determine the token type $\mathsf{ty}$ and asset identifier $\mathsf{aid}$. The configuration also commits to the return tag $t_\mathsf{reason}$ and domain parameters $d_\mathsf{lock},d_\mathsf{nul}$. The vault derives its payout asset and configuration hash from the same tuple. The proof relation fixes the hash domains (Sec.~\ref{app:bridging-params}).
 
 \section{Bridge-In: Lock, Record, and Backing Proof}\label{app:bridging-lock}
 
-Bridge-in certifies the genesis, then locks the external asset; acceptance requires a matching final lock.
+\subsection{Lock Before Mint}\label{app:bridging-order}
 
-\subsection{Order: Mint, Then Lock}\label{app:bridging-order}
-
-The locker MUST keep $\mathsf{id}$ unpredictable to other parties until it has verified and durably stored the certified genesis (Sec.~\ref{sec:mint-tx}, mint verification steps~1--5), and MUST do so before submitting the lock. The backing reason omits the not-yet-assigned nonce; the certified genesis determines the lock key $\kappa$ below. Without a matching final lock the token is rejected.
+The depositor chooses a fresh salt and a first-owner predicate $\predi'_0$, and derives
+\[
+\mathsf{id}=H(\mathsf{salt},\alpha),\qquad h_\mathsf{rcpt}=H(\mathsf{CBOR}(\predi'_0)).
+\]
+The depositor retains the mint inputs, locks the asset and uses the resulting event to construct the mint reason. A recipient must establish finality even if the depositor requests mint certification earlier.
 
 \subsection{Lock Operation, Event, and Record}\label{app:bridging-lock-op}
 
-The vault's lock operation takes $(v, \mathsf{id}, h_\mathsf{rcpt})$, where $v$ is the amount, $\mathsf{id}$ the identifier of the token to be funded, and $h_\mathsf{rcpt} = H(\mathsf{CBOR}(\predi'_0))$ the commitment to that token's first-owner predicate. It computes the \emph{lock key}
+Let $U$ be the set of identifiers already funded by this vault. A lock requires $v>0$, nonzero $\mathsf{id}$ and $h_\mathsf{rcpt}$, and $\mathsf{id}\notin U$. In one atomic transition the vault receives $v$ base units, assigns a fresh monotone nonce $n$, adds $\mathsf{id}$ to $U$, and records
 \[
-\kappa = H(\mathsf{id},\; h_\mathsf{rcpt},\; v),
+\begin{aligned}
+\mathcal K &= (a_\mathsf{A},\mathsf{ty},\mathsf{aid},v,\mathsf{id},h_\mathsf{rcpt}),\\
+d &= H_\mathsf{E}^{\mathsf{abi}}(\mathsf{LOCK\_DOMAIN},\chi,a_\mathsf{V},n,\mathcal K),\\
+\mathsf{lockDigest}[n] &\gets d .
+\end{aligned}
 \]
-requires that no lock is recorded under $\kappa$, escrows the deposited asset into pooled custody, assigns a monotone \emph{lock nonce} $n$, sets $\mathsf{lockOf}[\kappa] \gets n$, and emits a \emph{lock event}
-\[
-L_\mathsf{lock} = (n,\; a_\mathsf{src},\; v,\; \mathsf{id},\; h_\mathsf{rcpt}),
-\]
-where $a_\mathsf{src}$ is the depositor. Define the \emph{lock record}
-\[
-\mathcal{K} = (a_\mathsf{A},\; \mathsf{ty},\; \mathsf{aid},\; v,\; \mathsf{id},\; h_\mathsf{rcpt})
-\]
-and store only its \emph{lock digest}
-\[
-d \;=\; H(\mathsf{LOCK\_DOMAIN},\; \chi,\; a_\mathsf{V},\; n,\; \mathcal{K}),
-\qquad \mathsf{lockDigest}[n] \gets d .
-\]
-The fields $a_\mathsf{A},\mathsf{ty},\mathsf{aid}$ are deployment constants from $\mathcal{C}$; $v,\mathsf{id},h_\mathsf{rcpt}$ come from the lock. Binding $\mathsf{id}$ into both the lock and the genesis ties one lock to exactly one token (token-identifier uniqueness, Sec.~\ref{sec:mint-tx}), and binding $h_\mathsf{rcpt}$ ensures only the designated recipient owns the minted token. The digest is the only return-relevant state the vault retains; it lets the return relation (Sec.~\ref{app:bridging-relation}) re-establish backing without any external query.
+It emits $(n,a_\mathsf{src},v,\mathsf{id},h_\mathsf{rcpt})$ with depositor $a_\mathsf{src}$. The asset must transfer the stated amounts exactly. The digest persists after partial and full returns.
 
 \subsection{Backing Reason}\label{app:bridging-backing-reason}
 
-The genesis mint reason (Sec.~\ref{sec:mint-justification}) of a bridged token is a CBOR array under tag $\mathsf{BACKING\_TAG}$ that pins the trust anchors:
-
-\begin{longtable}{clp{8.4cm}}
-\textbf{Index} & \textbf{Field} & \textbf{Description} \\
-\hline
-\endhead
-0 & $\mathsf{ver}$ & version, $=1$ \\
-1 & $\chi$ & external chain identifier \\
-2 & $a_\mathsf{V}$ & vault address \\
-3 & $a_\mathsf{A}$ & asset address \\
-\end{longtable}
-
-The verifier derives $\kappa$ from the certified genesis and checks the lock's identifier, recipient, and amount against it. External-chain inclusion proofs are supplied separately from the immutable reason (Sec.~\ref{app:bridging-finality}). The reason format and verifier are part of $\mathsf{ty}$'s definition.
+The signed genesis carries the tagged CBOR array
+\[
+J_\mathsf{ext}=(1,\chi,a_\mathsf{V},a_\mathsf{A},x,i,v,n),
+\]
+where $x$ is the lock transaction hash and $i$ the index of its log within that transaction. The verifier derives the identifier, owner commitment and declared value independently from the mint.
 
 \subsection{External Finality}\label{app:bridging-finality}
 
-Confirming the lock is the one step Unicity cannot internalize, since it concerns another chain's state. It is abstracted as a black-box oracle
-\[
-\Call{LockFinal}{\chi, a_\mathsf{V}, \kappa} \;\to\; (\mathsf{ok},\; a_\mathsf{A},\; n,\; v,\; \mathsf{id},\; h_\mathsf{rcpt}),
-\]
-returning $\mathsf{ok}=1$ together with the nonce and committed fields of $L_\mathsf{lock}$ iff vault $a_\mathsf{V}$ on chain $\chi$ recorded a lock under key $\kappa$ and that lock is final there. Two realizations satisfy the contract:
-\begin{enumerate}
-  \item \textbf{Live query}: the verifier reads $\mathsf{lockOf}[\kappa]$ from a $\chi$ node, locates the lock event with that nonce, and requires at least $K$ confirmations, with $K$ chosen for $\chi$'s reorg resistance.
-  \item \textbf{Carried inclusion proof}: separately supplied verification data carries a $\chi$ block header and a log/receipt inclusion proof, verified against a pinned $\chi$ trust anchor; finality follows from the header depth or the anchor's finalization rule.
-\end{enumerate}
-Both lie outside Unicity's trust base $\mathcal{T}$ and are the bridge's only external-chain assumption. The choice trades liveness and connectivity (live query) against self-containment (carried proof) and is a per-deployment parameter.
+Let $\Call{LockFinal}{\chi,a_\mathsf{V},x,i}$ return the decoded event only for a successful transaction $x$ final under the policy for $\chi$, with the expected event at $i$ emitted by $a_\mathsf{V}$. A live query assumes an authentic view of the external chain and sufficient confirmation depth. A carried receipt proof requires a header authenticated under the external finality rule. Unavailable evidence or insufficient confirmations defer acceptance. A contradictory final event invalidates the reason.
 
-\subsection{Backing Verification Algorithm}\label{app:bridging-backing}
+\subsection{Backing Verification}\label{app:bridging-backing}
 
-Algorithm~\ref{alg:bridge-backing} is the token-type mint-reason check (Sec.~\ref{sec:mint-tx}, step~6) for a bridged genesis; it runs after the generic mint-transaction verification, against the pinned configuration $\mathcal{C}$ (Sec.~\ref{app:bridging-config}).
+After the generic mint checks (Sec.~\ref{sec:mint-tx}), a recipient applies Algorithm~\ref{alg:bridge-backing}. The token type defines the value extraction through $\Call{Assets}{}$ (Sec.~\ref{sec:asset-structure}).
 
 \begin{algorithm}[!htbp]
-\caption{Backing Mint-Reason Verification}\label{alg:bridge-backing}
+\caption{External Backing Verification}\label{alg:bridge-backing}
 \begin{algorithmic}[0]
-\Function{VerifyBackingReason}{$D_\mathsf{mint},\mathcal{T},\mathcal{C}$}
-  \State $(\mathsf{ver},\chi',a'_\mathsf{V},a'_\mathsf{A}) \gets \Call{DecodeBackingReason}{D_\mathsf{mint}.\mathsf{reason}}$
-  \State ensure($\mathsf{ver} = 1$)
-  \State ensure($(\chi',a'_\mathsf{V},a'_\mathsf{A}) = (\mathcal{C}.\chi,\mathcal{C}.a_\mathsf{V},\mathcal{C}.a_\mathsf{A})$) \Comment{trust anchors}
-  \State ensure($D_\mathsf{mint}.\mathsf{ty} = \mathcal{C}.\mathsf{ty}$ \textbf{and} $D_\mathsf{mint}.\alpha = \mathcal{T}.\alpha$)
-  \State $\mathsf{id} \gets H(D_\mathsf{mint}.\mathsf{salt},D_\mathsf{mint}.\alpha)$;\quad $h_g \gets H(\mathsf{CBOR}(D_\mathsf{mint}.\predi'))$
-  \State $v_g \gets$ value of $D_\mathsf{mint}.\auxd'$ for $\mathcal{C}.\mathsf{aid}$ via $\Call{Assets}{D_\mathsf{mint}.\mathsf{ty},D_\mathsf{mint}.\auxd'}$
-  \State $\kappa \gets H(\mathsf{id},h_g,v_g)$ \Comment{lock key, determined by the genesis}
-  \State $(\mathsf{ok},a''_\mathsf{A},n,v,\mathsf{id}_L,h_\mathsf{rcpt}) \gets \Call{LockFinal}{\chi',a'_\mathsf{V},\kappa}$ \Comment{external finality oracle}
-  \State ensure($\mathsf{ok} = 1$ \textbf{and} $a''_\mathsf{A} = a'_\mathsf{A}$)
-  \State ensure($\mathsf{id}_L = \mathsf{id}$) \Comment{lock funds this exact token}
-  \State ensure($h_\mathsf{rcpt} = h_g$) \Comment{lock binds this recipient}
-  \State ensure($v = v_g$) \Comment{minted value equals locked amount}
+\Function{VerifyBackingReason}{$D_\mathsf{mint},\mathcal T,\mathcal C$}
+  \State Decode $D_\mathsf{mint}.\mathsf{reason}$ as $J_\mathsf{ext}$ with the required tag and version
+  \State ensure($(J_\mathsf{ext}.\chi,J_\mathsf{ext}.a_\mathsf{V},J_\mathsf{ext}.a_\mathsf{A})=(\mathcal C.\chi,\mathcal C.a_\mathsf{V},\mathcal C.a_\mathsf{A})$)
+  \State ensure($D_\mathsf{mint}.\alpha=\mathcal T.\alpha$ and $D_\mathsf{mint}.\mathsf{ty}=\mathcal C.\mathsf{ty}$)
+  \State $(n_L,a_\mathsf{src},v_L,\mathsf{id}_L,h_L)\gets\Call{LockFinal}{\mathcal C.\chi,\mathcal C.a_\mathsf{V},J_\mathsf{ext}.x,J_\mathsf{ext}.i}$
+  \State ensure($n_L=J_\mathsf{ext}.n$ and $v_L=J_\mathsf{ext}.v>0$)
+  \State ensure($v_L$ equals the mint value for $\mathcal C.\mathsf{aid}$)
+  \State ensure($\mathsf{id}_L=H(D_\mathsf{mint}.\mathsf{salt},\mathcal T.\alpha)$ and $h_L=H(\mathsf{CBOR}(D_\mathsf{mint}.\predi'))$)
   \State \Return $1$
 \EndFunction
 \end{algorithmic}
@@ -133,39 +102,22 @@ Algorithm~\ref{alg:bridge-backing} is the token-type mint-reason check (Sec.~\re
 
 \subsection{Bridge-In Security}\label{app:bridging-in-security}
 
-\begin{description}
-\item[Backing at mint time.] An accepted bridged genesis implies a final lock on $\chi$ committing to the same identifier, recipient, and amount (Alg.~\ref{alg:bridge-backing}); every bridged token therefore first circulates fully backed.
-\item[Uniqueness.] Exactly one genesis exists per $\mathsf{id}$ (Sec.~\ref{sec:request-validation}), and the lock fixes $\mathsf{id}$; hence each lock funds one token, and no second genesis can claim the same lock.
-\item[No mint-slot blocking.] The public mint key and $\mathsf{id}$ determine one genesis state. Certification before disclosure reserves it for the intended genesis. By collision resistance, a prior lock either has a different $\kappa$ or matches the genesis's identifier, recipient, and full value.
-\item[Backing at return time.] The relation reconstructs $\mathcal{K}$ from the verified backing genesis and $\mathcal{C}$, and computes $d$ using witness nonce $n$. The vault checks $d = \mathsf{lockDigest}[n]$; collision resistance binds the witness to a recorded deposit without an external query (Sec.~\ref{app:bridging-settlement}).
-\end{description}
+A final lock binds one identifier, first owner and amount. Certified single spending of the genesis source permits at most one mint for that identifier (Sec.~\ref{sec:request-validation}). Publication of the identifier before minting permits contention for this source. The backing check establishes safety but cannot guarantee mint inclusion. At return the recorded digest establishes backing locally, independently of access to the original event.
 
 \section{Return Reason}\label{app:bridging-reason}
 
-The return reason is a CBOR array under tag $\mathsf{REASON\_TAG}$:
+The return reason $\mathcal R$ is a CBOR array under the configured tag $t_\mathsf{reason}$. Its complete tagged encoding is $b_\mathcal{R}$, with
+\[
+\mathcal R=(1,\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid},
+a_\mathsf{r},v,a_\mathsf{f},v_\mathsf{f},t_d).
+\]
+The five fields following the version must match $\mathcal C$. The gross amount $v$ equals the returned part's value for $\mathsf{aid}$. The recipient $a_\mathsf{r}$ receives $v$ less any active fee. The fee $0\le v_\mathsf{f}\le v$ goes to $a_\mathsf{f}$ only if $a_\mathsf{f}\ne\bot$ and settlement occurs by $t_d$. Otherwise the full amount goes to $a_\mathsf{r}$.
 
-\begin{longtable}{clp{8.4cm}}
-\textbf{Index} & \textbf{Field} & \textbf{Description} \\
-\hline
-\endhead
-0  & $\mathsf{ver}$        & version, $=1$ \\
-1  & $\chi$                & external chain identifier \\
-2  & $a_\mathsf{V}$        & vault address \\
-3  & $a_\mathsf{A}$        & asset address \\
-4  & $\mathsf{ty}$         & bridged token type \\
-5  & $\mathsf{aid}$        & asset identifier \\
-6  & $a_\mathsf{r}$        & external recipient of the release \\
-7  & $v$                   & gross amount; equals the burned token's value for $\mathsf{aid}$ \\
-8  & $a_\mathsf{f}$        & fee recipient ($\bot$ disables the fee) \\
-9  & $v_\mathsf{f}$        & fee amount, $v_\mathsf{f} \le v$ \\
-10 & $t_d$                 & deadline; gates the fee only (Sec.~\ref{app:bridging-settlement}) \\
-\end{longtable}
-
-Let $b_\mathcal{R}$ be the deterministic CBOR encoding of $\mathcal{R}$ under $\mathsf{REASON\_TAG}$. The holder burns the source token (Sec.~\ref{sec:burn-transaction}) with terminal auxiliary data $b_\mathcal{R}$ and recipient predicate $\predi_\mathsf{burn}(H(b_\mathcal{R}))$. The return reason is therefore part of the certified burned token, not a separate witness supplied by the prover. Field $0$ pins the reason version, fields $1$--$5$ MUST equal $(\mathcal{C}.\chi,\mathcal{C}.a_\mathsf{V},\mathcal{C}.a_\mathsf{A},\mathcal{C}.\mathsf{ty},\mathcal{C}.\mathsf{aid})$, and fields $6$--$10$ are the per-return release parameters. If $a_\mathsf{f}=\bot$, the fee is inactive regardless of $v_\mathsf{f}$; settlement pays the full value to $a_\mathsf{r}$ and performs no transfer to $\bot$. Every field is public by nature, since the external release is a public event; the private part of a return is the token's transfer history, which never leaves the witness.
+The terminal transfer carries $b_\mathcal{R}$ as auxiliary data and $\predi_\mathsf{burn}(H(b_\mathcal{R}))$ as recipient predicate (Sec.~\ref{sec:burn-transaction}). Thus the burn authenticates the complete payment instruction.
 
 \section{Nullifier}\label{app:bridging-nullifier}
 
-Let $\mathsf{BURN\_DOMAIN}$ be the fixed byte string \texttt{unicity-burn-transition:v1}. Let the burn be the final certified transfer of the source token. It spends the state $(\predi_{n-1},\sthash_{n-1})$ and its transaction hash is $\txhash_\mathsf{b}=H(T_\mathsf{b}.D,\tau_{Q,\mathsf b})$. The certified Unicity leaf for that burn is keyed by
+Let the burn be the final certified transfer of the source token. It spends the state $(\predi_{n-1},\sthash_{n-1})$ and its transaction hash is $\txhash_\mathsf{b}=H(T_\mathsf{b}.D,\tau_{Q,\mathsf b})$. The certified Unicity leaf for that burn is keyed by
 \[
 \mathsf{sid}_\mathsf{b} = H(\predi_{n-1},\sthash_{n-1}).
 \]
@@ -175,32 +127,27 @@ The burn transition identifier and \emph{nullifier} are
 \qquad
 \eta \;=\; H(\mathsf{NUL\_DOMAIN},\; h_\mathsf{cfg},\; \mathsf{btid}_\mathsf{b}).
 \]
-The relation MUST derive $\mathsf{sid}_\mathsf{b}$ and $\txhash_\mathsf{b}$ from the final certified burn itself; they are not independent witness inputs. $\mathsf{sid}_\mathsf{b}$ is recorded at most once by the Unicity Service (Sec.~\ref{sec:request-validation}), so $\eta$ is globally unique; the certified $\txhash_\mathsf{b}$ binds it to the exact return reason, and $h_\mathsf{cfg}$ separates deployments so the same burn never collides across independent bridges.
+Both inputs to $\mathsf{btid}_\mathsf{b}$ are derived from the verified burn. Certified single spending fixes the transaction at this source (Sec.~\ref{sec:request-validation}). The configuration hash separates deployments and the transaction hash binds the return reason.
 
 \section{Shared Anchor for Inclusion Checking}\label{app:bridging-anchor}
 
-Because aggregation state is add-only within its authenticated shard lineage, historical leaves can be proved under recent state. Fix a common seal $C^{\mathsf r,*}$ and ordinary certificates $UC^*_\sigma$ for the participating shards, each carrying that exact seal. Authenticate each certificate body under the independently trusted $\mathcal T$ and verify the shared seal once. Define
+A proof may include the certificates of its individual transitions. Alternatively, add-only aggregation permits inclusion proofs for historical leaves under a common authenticated anchor. In the latter case let
 \[
-\mathcal H^*[\sigma]=UC^*_\sigma.IR.h,\qquad
-\sigma=f_{\mathcal{SH}}(\mathsf{sid}).
+\mathcal H^*[\sigma]=UC^*_\sigma.IR.h,\qquad \sigma=f_{\mathcal{SH}}(\mathsf{sid}).
 \]
-For each required historical leaf $L=(\mathsf{sid},H(\txhash,\tau))$, an anchored inclusion proof authenticates $L$ against $\mathcal H^*[\sigma]$, with the same shard binding as Sec.~\ref{VerifyInclusionProof}. The roots and routing must be authenticated by the certificates or the partition view, never chosen independently by the witness. For $m$ leaves in $s$ shards the work is one seal verification, $s$ certificate-body checks and $m$ leaf-path checks.
+Each certificate authenticates the network, partition, shard, configuration and root under $\mathcal T$. For a single shard one certificate suffices. Certificates with an identical seal may share its quorum check. Shard routing and any required lineage after a shard split must also be authenticated (Sec.~\ref{sec:consolidation}).
 
-Let $\mathsf{VerifyAnchoredLeaf}(\mathcal H^*[\sigma],L,\pi)$ denote the complete check: the proof binds network, partition, shard, configuration, routing key, state root and leaf, and the shard index $\sigma$ follows from the leaf's routing key. The one-shard case is the earlier $\mathsf{VerifyMember}(UC^*.IR.h,L,\pi)$ specialization. A multi-shard history or recursive source history supplies all required shard paths; their number grows with the touched shards, even when seal verification is shared.
-
-The proof service must retain or reconstruct the selected anchor and the shard-lineage proofs after splits. Partition retirement or state pruning cannot discard a leaf still required by an admitted token type without an authenticated successor proof path and available data. A client does not assume every transition resides under one shard's root.
-
-Anchored verification preserves each transaction's request timeout and original reference time and applies the ordinary transaction-verification relation. Any predicate that depends on historical context must receive authenticated original context; rebasing inclusion is not permission to replace that context with the anchor's newer time. A bridge witness may supply separate anchored paths for nested ancestry; it must not rewrite proofs embedded in signed transactions. The token consolidation operation of Sec.~\ref{sec:consolidation} replaces only outer-history proofs.
+Each inclusion proof binds the original $(\mathsf{sid},H(\txhash,\tau))$ to its certified root (Sec.~\ref{VerifyInclusionProof}). The verifier retains the original reference time and enforces $\tau<\tau_Q$ whenever $\tau_Q\ne\bot$. Shared anchors admit only predicates independent of the original request-validation time. Proof replacement cannot alter signed data, including any embedded ancestry.
 
 \section{Public Statement and Public Calldata}\label{app:bridging-public}
 
 The public statement committed by the proof and checked by the vault is
 \[
-\mathsf{x} = (h_\mathsf{cfg},\; h_\mathcal{T},\; A_\mathsf{old},\; A_\mathsf{new},\; \mathsf{rr},\; \mathsf{lr},\; B,\; V),
+\mathsf{x} = (d_\mathsf{ret},\; h_\mathsf{cfg},\; h_\mathcal{T},\; A_\mathsf{old},\; A_\mathsf{new},\; \mathsf{rr},\; \mathsf{lr},\; B,\; V),
 \]
-with $h_\mathcal{T} = H(\mathcal{T})$, $A_\mathsf{old}/A_\mathsf{new}$ the accumulator root transition, $B$ the batch size, $V$ the total gross amount, and $\mathsf{rr}, \mathsf{lr}$ commitments to the calldata below. The vector commitment $\Call{Commit}{}$ is fixed by the verification key and the vault implementation; it is not chosen per batch.
+with return domain $d_\mathsf{ret}$, $h_\mathcal{T} = H(\mathcal{T})$, $A_\mathsf{old}/A_\mathsf{new}$ the accumulator root transition, $B$ the batch size, $V$ the total gross amount, and $\mathsf{rr}, \mathsf{lr}$ commitments to the calldata below. For either vector, $\Call{Commit}{\langle y_1,\ldots,y_k\rangle}=H_\mathsf{E}(\mathsf{ABI}(y_1)\Vert\cdots\Vert\mathsf{ABI}(y_k))$, using fixed-width records.
 
-A \emph{release leaf} carries everything the vault must execute and emit:
+The following \emph{release leaf} fixes the payment terms.
 \[
 \ell = (\eta,\; a_\mathsf{r},\; v,\; a_\mathsf{f},\; v_\mathsf{f},\; t_d),
 \qquad \mathsf{rr} = \Call{Commit}{\langle \ell_1,\ldots,\ell_B \rangle}.
@@ -209,253 +156,309 @@ The nullifier $\eta$ is included in the leaf, and emitted on settlement, so any 
 
 \section{Batch Proving Relation}\label{app:bridging-relation}
 
-Algorithm~\ref{alg:bridge-relation} defines $\mathfrak{R}$: the relation holds iff every check passes. The witness $\mathsf{w}$ comprises $\mathcal{C}$, $\mathcal{T}$, $C^{\mathsf r,*}$, the certificates $UC^*_\sigma$, and for each burn $i$: the token $\mathcal{L}_i$, its anchored inclusion proofs, lock nonce $n_i$, and accumulator non-membership witness $w_i$. $\Call{VerifyToken}{}$ uses anchored inclusion checks (Sec.~\ref{app:bridging-anchor}) and recursively verifies split ancestry (Sec.~\ref{sec:split-verification}); only time-independent predicate checks are accepted. For each backing genesis it checks the reason's format, version, and trust anchors and reconstructs $\mathcal{K}$ from $\mathcal{C}$ and the genesis's identifier, first-owner predicate, and value (Sec.~\ref{app:bridging-lock-op}); split verification propagates this record unchanged, so the anchored mode above supplies authenticated historical predicate context. Lock existence is deferred to the vault's digest check, replacing $\Call{LockFinal}{}$ inside the relation.
+The witness contains $\mathcal C$, $\mathcal T$, each burned token $\mathcal L_i$ with its certification evidence, and the successive non-membership witnesses $w_i$. Algorithm~\ref{alg:bridge-relation} uses the verification rules of Secs.~\ref{sec:token-verification} and~\ref{app:bridging-anchor}, including all parent burns and split proofs. At the single backing genesis it checks the tagged reason, configuration and amount, takes $n_i$ from that reason and reconstructs $\mathcal K_i$ from the genesis. The vault checks the resulting digest in place of the external finality query. The amount released is the descendant's own value.
 
 \begin{algorithm}[!htbp]
 \caption{Batch Return Relation $\mathfrak{R}(\mathsf{x},\mathsf{w})$}\label{alg:bridge-relation}
 \begin{algorithmic}[0]
 \Function{BridgeReturnRelation}{$\mathsf{x},\mathsf{w}$}
-  \State $\mathcal{C} \gets \mathsf{w}.\mathcal{C}$
-  \State ensure($H_\mathsf{cfg}(\mathcal{C}) = \mathsf{x}.h_\mathsf{cfg}$)
-  \State $(\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid},d_\mathsf{lock},d_\mathsf{nul},t_\mathsf{reason}) \gets \mathcal{C}$
-  \State ensure($H(\mathcal{T}) = \mathsf{x}.h_\mathcal{T}$)
-  \State Authenticate $C^{\mathsf r,*}$ and $\{UC^*_\sigma\}$ as in Sec.~\ref{app:bridging-anchor}
-  \State $\mathcal H^*[\sigma]\gets UC^*_\sigma.IR.h$ for each authenticated shard
-  \State $A \gets \mathsf{x}.A_\mathsf{old}$;\quad $V \gets 0$;\quad $\mathsf{leaves} \gets \langle\rangle$;\quad $\mathsf{lref} \gets \langle\rangle$
-  \For{$i \gets 1 \ldots \mathsf{x}.B$}
-    \State \textbf{Finality:} ensure($\Call{VerifyToken}{\mathcal{L}_i,\mathcal{T}} = 1$ in anchored mode against $\mathcal H^*$)
-    \State $D_{\mathsf{mint},i} \gets \mathcal{L}_i.T_0.D_\mathsf{mint}$;\quad ensure($D_{\mathsf{mint},i}.\mathsf{ty} = \mathcal{C}.\mathsf{ty}$)
-    \State $(T_{\mathsf{b},i},u_{\mathsf{b},i},\tau_{Q,\mathsf{b},i},\tau_{\mathsf{b},i},\pi_{\mathsf{b},i}) \gets$ final certified transfer of $\mathcal{L}_i$
-    \State $(\predi_{\mathsf{b},i},h_{\mathsf{b},i}) \gets$ state spent by $T_{\mathsf{b},i}$ in $\mathcal{L}_i$
-    \State ensure($T_{\mathsf{b},i}.\sthash = h_{\mathsf{b},i}$)
-    \State $\mathsf{sid}_{\mathsf{b},i} \gets H(\predi_{\mathsf{b},i},\;T_{\mathsf{b},i}.\sthash)$;\quad $\txhash_{\mathsf{b},i} \gets H(T_{\mathsf{b},i}.D,\tau_{Q,\mathsf{b},i})$
-    \State ensure($\tau_{\mathsf{b},i}<\tau_{Q,\mathsf{b},i}$ and $\mathsf{VerifyAnchoredLeaf}(\mathcal H^*[f_{\mathcal{SH}}(\mathsf{sid}_{\mathsf{b},i})],(\mathsf{sid}_{\mathsf{b},i},H(\txhash_{\mathsf{b},i},\tau_{\mathsf{b},i})),\pi_{\mathsf{b},i})=1$)
-    \State $\mathcal{R}_i \gets \Call{DecodeReason}{T_{\mathsf{b},i}.D.\auxd'}$ such that $T_{\mathsf{b},i}.D.\predi' = \predi_\mathsf{burn}(H(T_{\mathsf{b},i}.D.\auxd'))$
-    \State \textbf{Destination:} ensure($\mathcal{R}_i.(\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid}) = (\chi,a_\mathsf{V},a_\mathsf{A},\mathsf{ty},\mathsf{aid})$)
-    \State \textbf{Value:} $v_i \gets$ value of $D_{\mathsf{mint},i}.\auxd'$ for $\mathsf{aid}$ via $\Call{Assets}{D_{\mathsf{mint},i}.\mathsf{ty},D_{\mathsf{mint},i}.\auxd'}$
-    \State ensure($\mathcal{R}_i.v = v_i$) \textbf{and} ensure($\mathcal{R}_i.v_\mathsf{f} \le v_i$)
-    \State \textbf{Backing:} $\mathcal{K}_i \gets$ backing record from verified ancestry of $\mathcal{L}_i$
-    \State $n_i \gets$ witness nonce;\quad $d_i \gets H(\mathsf{LOCK\_DOMAIN},\chi,a_\mathsf{V},n_i,\mathcal{K}_i)$
-    \State \textbf{Replay:} $\mathsf{btid}_{\mathsf{b},i} \gets H(\mathsf{BURN\_DOMAIN},\mathsf{sid}_{\mathsf{b},i},\txhash_{\mathsf{b},i})$;\quad $\eta_i \gets H(\mathsf{NUL\_DOMAIN},\mathsf{x}.h_\mathsf{cfg},\mathsf{btid}_{\mathsf{b},i})$
-    \State ensure($\mathsf{VerifyNonMember}(A,\eta_i,w_i) = 1$);\quad $A \gets \mathsf{Insert}(A,\eta_i,w_i)$
-    \State append $(\eta_i, \mathcal{R}_i.a_\mathsf{r}, v_i, \mathcal{R}_i.a_\mathsf{f}, \mathcal{R}_i.v_\mathsf{f}, \mathcal{R}_i.t_d)$ to $\mathsf{leaves}$
-    \State append $(n_i,d_i)$ to $\mathsf{lref}$;\quad $V \gets V + v_i$
+  \State ensure($\mathsf{x}.B>0$ and $\mathsf{x}.d_\mathsf{ret}=d_\mathsf{ret}$)
+  \State ensure($H_\mathsf{cfg}(\mathcal C)=\mathsf{x}.h_\mathsf{cfg}$ and $H(\mathcal T)=\mathsf{x}.h_\mathcal T$)
+  \State $A\gets\mathsf{x}.A_\mathsf{old}$, \quad $V\gets0$
+  \For{$i\gets1\ldots\mathsf{x}.B$}
+    \State Verify $\mathcal L_i$ under $\mathcal T$ and derive $(n_i,\mathcal K_i)$ as above
+    \State Verify the terminal burn and decode $\mathcal R_i$ under $\mathcal C$ (Sec.~\ref{app:bridging-reason})
+    \State $v_i\gets$ value of the returned part for $\mathcal C.\mathsf{aid}$
+    \State ensure($\mathcal R_i.v=v_i>0$ and $0\le\mathcal R_i.v_\mathsf{f}\le v_i$)
+    \State $d_i\gets H_\mathsf{E}^{\mathsf{abi}}(\mathsf{LOCK\_DOMAIN},\mathcal C.\chi,\mathcal C.a_\mathsf{V},n_i,\mathcal K_i)$
+    \State Derive $\eta_i$ from the certified burn as in Sec.~\ref{app:bridging-nullifier}
+    \State ensure($\mathsf{VerifyNonMember}(A,\eta_i,w_i)=1$)
+    \State $A\gets\mathsf{Insert}(A,\eta_i,w_i)$, \quad $V\gets V+v_i$
+    \State $\ell_i\gets(\eta_i,\mathcal R_i.a_\mathsf{r},v_i,\mathcal R_i.a_\mathsf{f},\mathcal R_i.v_\mathsf{f},\mathcal R_i.t_d)$
   \EndFor
-  \State ensure($A = \mathsf{x}.A_\mathsf{new}$ \textbf{and} $V = \mathsf{x}.V$)
-  \State ensure($\Call{Commit}{\mathsf{leaves}} = \mathsf{x}.\mathsf{rr}$)
-  \State ensure($\Call{Commit}{\Call{DedupSort}{\mathsf{lref}}} = \mathsf{x}.\mathsf{lr}$)
+  \State Sort $(n_i,d_i)$ by nonce into $F$ and require strictly increasing nonces
+  \State ensure($A=\mathsf{x}.A_\mathsf{new}$ and $V=\mathsf{x}.V$)
+  \State ensure($\Call{Commit}{\langle\ell_i\rangle}=\mathsf{x}.\mathsf{rr}$ and $\Call{Commit}{F}=\mathsf{x}.\mathsf{lr}$)
   \State \Return $1$
 \EndFunction
 \end{algorithmic}
 \end{algorithm}
 
-The single source lock per burn shown above is the supported case. A vector of source locks per burn is reserved for a future merge/combine primitive; until its verifier is defined, a relation MUST reject any burn that references other than one lock.
+The distinct-nonce condition applies within a batch. Split descendants of the same lock can settle in separate batches. A lock nonce identifies backing, whereas each burn has its own nullifier.
 
 \section{Settlement}\label{app:bridging-settlement}
 
-The vault keeps: the verification key $\mathsf{vk}$, the configuration hash $h_\mathsf{cfg}$, the custody asset $a_\mathsf{A}$, an allow-list of trust-base hashes (rotatable under timelock for validator-set epochs), the bridge-in maps $\mathsf{lockDigest}[\cdot]$ and $\mathsf{lockOf}[\cdot]$ (Sec.~\ref{app:bridging-lock-op}), and the accumulator root $A$ (initialized to $A_\emptyset$). Algorithm~\ref{alg:bridge-settle} settles a batch.
+The vault fixes the verification key, configuration, asset and settlement mode. It retains the identifier set $U$, lock digests, the accumulator root $A$ (initially $A_\emptyset$) and an authorized set of trust-base hashes. The authority controlling this set must admit only authentic trust bases. Changing it can affect both safety and availability. In Algorithm~\ref{alg:bridge-settle}, allocation means either immediate transfer or addition to the recipient's withdrawable balance, as fixed for the deployment.
 
 \begin{algorithm}[!htbp]
-\caption{Settlement $\textsc{FulfilBatch}$}\label{alg:bridge-settle}
+\caption{External Settlement}\label{alg:bridge-settle}
 \begin{algorithmic}[0]
 \Function{FulfilBatch}{$\mathsf{x},\Pi,\langle\ell_i\rangle,\langle(n_j,d_j)\rangle$}
+  \State ensure($\mathsf{x}.d_\mathsf{ret}=d_\mathsf{ret}$ and $\mathsf{x}.B>0$)
   \State ensure($\mathsf{Verify}(\mathsf{vk},\mathsf{x},\Pi) = 1$)
   \State ensure($\mathsf{x}.h_\mathsf{cfg} = h_\mathsf{cfg}$ \textbf{and} $\mathsf{x}.h_\mathcal{T} \in \mathsf{trustBaseAllowed}$)
-  \State ensure($\mathsf{x}.A_\mathsf{old} = A$) \Comment{the entire replay guard}
+  \State ensure($\mathsf{x}.A_\mathsf{old} = A$) \Comment{reject stale proofs}
   \State ensure($\len{\langle\ell_i\rangle} = \mathsf{x}.B$ \textbf{and} $\Call{Commit}{\langle\ell_i\rangle} = \mathsf{x}.\mathsf{rr}$)
-  \State ensure($\langle(n_j,d_j)\rangle$ sorted-unique by $n_j$ \textbf{and} $\Call{Commit}{\langle(n_j,d_j)\rangle} = \mathsf{x}.\mathsf{lr}$)
+  \State ensure($n_j$ strictly increasing and $\Call{Commit}{\langle(n_j,d_j)\rangle} = \mathsf{x}.\mathsf{lr}$)
   \ForAll{$(n_j,d_j)$}
     \State ensure($\mathsf{lockDigest}[n_j] = d_j$)
   \EndFor
   \State ensure($\sum_i \ell_i.v = \mathsf{x}.V$ \textbf{and} $\forall i:\ \ell_i.v_\mathsf{f} \le \ell_i.v$)
   \State $A \gets \mathsf{x}.A_\mathsf{new}$ \Comment{one root update for the whole batch}
   \For{$i \gets 1 \ldots \mathsf{x}.B$}
-    \State $f \gets (\mathsf{now} \le \ell_i.t_d \textbf{ and } \ell_i.a_\mathsf{f} \ne \bot)\ ?\ \ell_i.v_\mathsf{f}\ :\ 0$ \Comment{deadline and recipient gate the fee only}
-    \State transfer $\ell_i.v - f$ of $a_\mathsf{A}$ to $\ell_i.a_\mathsf{r}$;\quad \textbf{if} $f \ne 0$ transfer $f$ to $\ell_i.a_\mathsf{f}$
-    \State emit $\mathsf{Released}(\ell_i.\eta, \ell_i.a_\mathsf{r}, \ell_i.v, f)$
+    \State $f \gets 0$
+    \If{$\mathsf{now}\le\ell_i.t_d$ and $\ell_i.a_\mathsf{f}\ne\bot$}
+      \State $f\gets\ell_i.v_\mathsf{f}$
+    \EndIf
+    \State Allocate $\ell_i.v-f$ to $\ell_i.a_\mathsf{r}$ and any positive $f$ to $\ell_i.a_\mathsf{f}$
+    \State Publish $(\ell_i.\eta,\ell_i.a_\mathsf{r},\ell_i.v,\ell_i.a_\mathsf{f},f,\ell_i.t_d)$
   \EndFor
-  \State emit $\mathsf{BatchFulfilled}(\mathsf{x}.A_\mathsf{old}, \mathsf{x}.A_\mathsf{new}, \mathsf{x}.\mathsf{rr}, \mathsf{x}.B)$
+  \State Publish $(\mathsf{x}.A_\mathsf{old},\mathsf{x}.A_\mathsf{new},\mathsf{x}.B,\mathsf{x}.V)$
 \EndFunction
 \end{algorithmic}
 \end{algorithm}
 
-Properties:
-\begin{itemize}
-  \item \textbf{No external query, no light client.} The proof self-certifies its anchor under the allow-listed $\mathcal{T}$, and backing is confirmed against locally recorded digests; the vault tracks no Unicity roots.
-  \item \textbf{Fee optionality never strands funds.} $t_d$ and $a_\mathsf{f}$ gate only the fee. After the deadline, or when $a_\mathsf{f}=\bot$, the recipient receives the full amount; anyone (including the recipient) can submit the proof, so a slow or absent relayer costs only the fee.
-  \item \textbf{Batch atomicity.} All $B$ transfers settle together; a single recipient that rejects receipt reverts the batch. This is a liveness concern, not a safety one: on revert $A$ is unchanged and no nullifier is consumed, so the offending leaf is dropped and the batch rebuilt. A deployment expecting blockable recipients\footnote{e.g., compliance reasons} may settle by crediting a withdrawable balance instead of directly transferring; doing so also isolates one misbehaving or reverting recipient from every other release leaf in the same batch, which matters because a proof, once produced, commits an entire batch as a unit.
-  \item \textbf{Reconstructability.} $\mathsf{Released}$ emits each nullifier and $\mathsf{BatchFulfilled}$ each root transition, so the off-chain accumulator is rebuildable from public data alone and verified against the on-chain $A$ before use.
-  \item \textbf{Transfer gas/energy.} On EVM-class chains, a low-level call the vault issues to move the asset to $\ell_i.a_\mathsf{r}$ does not necessarily receive the caller's full remaining gas or energy by default, particularly immediately following an expensive operation such as proof verification within the same transaction; some execution environments cap or otherwise constrain forwarding to nested calls. A vault implementation should budget an explicit, sufficient tx fee for each transfer rather than relying on default forwarding.
-\end{itemize}
+Settlement excludes reentrancy. A failed transfer reverts the entire batch, including the root update. In credit mode a withdrawal clears the caller's credit atomically with transfer of the same amount. A failed withdrawal leaves the credit intact.
 
 \section{Security Properties}\label{app:bridging-security}
 
 \begin{description}
-\item[Solvency.] By bridge-in (Sec.~\ref{app:bridging-backing}), every bridged token is backed by an equal lock; by split verification (Sec.~\ref{sec:split-verification}), the value of any split descendant is at most the parent's. The backing check ties each burn to a recorded lock digest, and value conservation ties the burned amount to that lock's amount, so $\sum(\text{released}) \le \sum(\text{locked})$ and custody cannot be over-drawn.
-\item[Replay-freeness.] Nullifiers are globally unique (Sec.~\ref{app:bridging-nullifier}). Each release proves non-membership and inserts, and the vault requires $\mathsf{x}.A_\mathsf{old} = A$. A resubmitted proof fails (the stored root advanced); a fresh proof cannot show non-membership of an inserted nullifier; duplicate nullifiers within a batch fail the second non-membership check.
-\item[Authenticity and finality.] $\mathfrak{R}$ embeds $\Call{VerifyToken}{}$ against the pinned $\mathcal{T}$; by knowledge soundness, an accepting proof implies a genuine, BFT-final burn whose reason is exactly $\mathcal{R}$. The recipient and amount cannot be altered, as they are committed inside the certified burn.
-\item[Liveness.] The prover holds no authority and is replaceable: from the on-chain root and the public $\mathsf{Released}$ stream, any party rebuilds the accumulator, refetches anchored inclusion proofs from the Unicity Service, and reproduces a proof. The residual requirement is availability of the burned-token data, which the holder must retain until settlement.
+\item[Solvency.] Each accepted genesis has one recorded lock. A certified source can fund either a split or a return, and the sum of distinct outputs of a split is at most its input. Induction over the split tree bounds the sum of distinct returns by the original lock. With exact transfers and single settlement this bounds total payments plus unclaimed credits by total locks.
+\item[Replay.] The first insertion prevents a second non-membership proof against any subsequent root, including intermediate roots within the same batch. The vault rejects a proof against a superseded root.
+\item[Authenticity.] Under knowledge soundness, the authorized trust base and the configuration bind every leaf to a certified return burn. Binding vector commitments prevent a change of destination or amount at settlement.
+\item[Availability.] Published nullifiers suffice to rebuild the accumulator. A prover also needs the burned token and its authentication data. Intervening settlements may require new witnesses and a new proof.
 \end{description}
 
 \section{Batched Proving}\label{app:bridging-batching}
 
-The public statement and the settlement procedure are identical for every value of $B$, so the vault and the wallet are stable across the following stages; only the prover changes.
-
-\begin{description}
-  \item[Single ($B=1$).] One token, one nullifier insertion, one root transition. Establishes the interface.
-  \item[In-circuit batch ($B>1$).] One proof for $B$ burns sharing one seal $C^{\mathsf r,*}$ with authenticated per-shard roots and one accumulator transition. This amortizes, over the whole batch, the single on-chain $\mathsf{Verify}$, the single seal verification, the per-shard body checks, and the single root update. The remaining on-chain settlement work is linear in the number of release leaves, with asset transfers the irreducible dominant term; lock checks are linear in the number of distinct referenced locks.
-  \item[Recursion.] Prove each token's lineage independently (parallel across machines), each emitting its nullifier and validated facts; an aggregation relation verifies the child proofs, performs the batch accumulator insertion, binds all returns to one $h_\mathsf{cfg}$ and trust-base policy, and emits the same statement $\mathsf{x}$. This decouples per-token proving latency from batch size.
-\end{description}
+For $B=1$ the proof covers a single return. For $B>1$ the vault still verifies one proof and updates one root. Proof generation can share anchor checks, but the vault processes each lock reference and release. A recursive proof must establish the same ordered accumulator transition and public statement as Algorithm~\ref{alg:bridge-relation}.
 
 \section{Relation and Configuration Upgrades}\label{app:bridging-upgrades}
 
-Both $\mathsf{vk}$ and $h_\mathsf{cfg}$ are fixed at vault deployment (Sec.~\ref{app:bridging-config}, \ref{app:bridging-primitives}) and neither can be changed in place. $h_\mathsf{cfg}$ is in fact self-referential through $a_\mathsf{V}$: a new vault address necessarily produces a new $h_\mathsf{cfg}$, so relocating custody to a new vault instance and changing the proving relation are, mechanically, the same kind of event even when only one of them was the actual motivation.
+The verification key and configuration hash are immutable. Changing either requires a new vault with its own address, authorized trust bases, empty lock records and empty accumulator. Outstanding claims remain payable only by their original vault under its original relation.
 
-A relation upgrade, e.g., correcting a defect in $\mathfrak{R}$ (Alg.~\ref{alg:bridge-relation}) or extending it, proceeds as:
-\begin{enumerate}
-  \item Deploy a new vault with the new $\mathsf{vk}$ and the resulting $h_\mathsf{cfg}$, initialized with an empty accumulator ($A = A_\emptyset$), an empty lock-digest map, and no allow-listed trust base; each MUST be populated before the vault is usable.
-  \item Publish the new configuration to wallets and provers, and stop bridge-in against the superseded vault.
-  \item Return outstanding value locked in the superseded vault under the \emph{old} relation. The new vault has no record of old locks and cannot settle proofs referencing them, so this step cannot be deferred to the new deployment.
-\end{enumerate}
-Value not returned before the superseded vault is abandoned is unrecoverable through the protocol: $\mathsf{lockDigest}$ (Sec.~\ref{app:bridging-lock-op}) is local, per-instance state.
+\section{Parameters of the External Profile}\label{app:bridging-params}
 
-This rigidity is the direct consequence of $\mathsf{vk}$ being immutable, which is what makes the vault trustworthy in the first place.
+The external profile uses 20-byte addresses, the zero address for an absent fee recipient $\bot$, and version~1 for both reasons. Tag \texttt{1330002} denotes external backing and $t_\mathsf{reason}=\texttt{39048}$ denotes return. The value payload under tag \texttt{39050} contains the version, asset collection and a null memo for bridge issuance. Amounts in the return reason use minimal unsigned big-endian byte strings. The backing reason encodes the lock amount and nonce as unsigned 64-bit integers.
+
+The configuration and lock ABI domain strings are \texttt{unicity-bridge-return-config:v1} and \texttt{unicity-bridge-lock:v1}. The public domain $d_\mathsf{ret}$ is $H_\mathsf{E}$ of the raw bytes of \texttt{unicity-bridge-return:v1}. The CBOR text domains for the burn and nullifier are \texttt{unicity-burn-transition:v1} and \texttt{unicity-bridge-return-nullifier:v1}, respectively.
+
+The nullifier set uses a sparse binary tree of depth 256. Read key bytes in order, least significant bit first within each byte. For one-byte depth $d$ the occupied leaf and internal hashes are
+\[
+L(\eta)=H(\mathtt{00}\Vert\eta\Vert\mathtt{01}),\qquad
+F_d(l,r)=H(\mathtt{01}\Vert d\Vert l\Vert r),
+\]
+where the byte constants are hexadecimal. Set $E_{256}=0^{256}$ and $E_d=F_d(E_{d+1},E_{d+1})$. The wholly empty set uses the special root $A_\emptyset=0^{256}$. Otherwise an absence proof opens an empty subtree $E_d$ along the key path. Insertion replaces that subtree with the singleton path to $L(\eta)$, using empty siblings at the remaining depths, and folds the supplied siblings back to depth zero. The first insertion builds this path from depth zero.
+
+Each deployment specifies the external finality policy, proof relation, verification key, permitted trust bases and settlement mode.
 
 \section{Enshrined Settlement Chain}\label{app:bridging-enshrined}
 
-The enshrined bridge uses the same root authority for EVM custody and Execution-layer unicity. It replaces the external-chain finality oracle with certified EVM state and preserves the configuration, amount and replay bindings of the return relation. Certification is final under the active root/paired-execution assumptions; it does not remove checkpoint or data-availability requirements.
+The native bridge connects the Execution Layer to the enshrined EVM partition (Chapter~\ref{ch:evm}). The vault holds one asset in pooled custody. A certified receipt establishes the origin of a claim. Certified spends establish ownership, splits and the return burn. The vault checks its own payment history to exclude a second release.
 
-\subsection{Configuration and Initial Profile}
+\subsection{Deployment and Trust}\label{app:nb-config}
 
-The configuration binds the full network, EVM partition/shard and genesis/execution identity in addition to $\chi$, vault, asset and token type. The initial vault holds native UCT only, with $a_\mathsf{A}$ the zero address. WUCT is a separate composability wrapper. A later WUCT custody path must explicitly unwrap or account ERC-20 custody; it cannot call an ERC-20 balance native custody.
-
-The initial enshrined token type permits whole-token transfers and burns, but no split, merge or arbitrary mint-reason extension. Its type verifier, all SDKs and both redemption relations enforce that restriction. The single-source-lock return algorithm above applies to this profile. Supporting splits later requires a versioned type/relation that follows recursive provenance to original locks and compares a descendant's conserved value with its share of backing, not with the full original lock amount. It is not enabled merely by importing a generic split verifier.
-
-A public bridge must redeem every history admitted by its token type. Direct verification has finite resource limits; the succinct fallback is therefore required before public launch of a type with unbounded transfer histories. A direct-only deployment remains a private test deployment. The proving relation and verifier key, type restrictions, decoder and verification semantics are pinned by the deployment configuration.
-
-\subsection{State Proof}
-
-Let $\mathsf{VerifyStateProof}(h,a,\kappa,v,\pi_\mathsf{s})$ verify an EVM account and storage Merkle-Patricia proof under state root $h$. Account, key and value encodings, empty storage and non-membership are checked canonically. Ethereum proofs use their native Keccak/RLP rules; bridge digests use $H$ as specified below.
-
-A Solidity mapping at slot $p_\mathsf{lock}$ stores each nonce's digest. Its logical storage key is
+For native UCT let the versioned configuration and deployment domain be
 \[
- \kappa(n)=\mathsf{Keccak256}(\mathsf{ABI}_{32}(n)\mathbin\Vert
-                                      \mathsf{ABI}_{32}(p_\mathsf{lock})).
+\begin{aligned}
+\Gamma = (&d_\mathsf{cfg},2,\alpha,g_\mathsf{r},g_\mathsf{e},\chi,
+ \beta_\mathsf{E},\sigma_\mathsf{E},\beta_\mathsf{A},a_\mathsf{V},a_\mathsf{A},
+ \mathsf{ty},\mathsf{aid},\\
+ &h_\mathsf{profile},a_\mathsf{ver},h_\mathsf{ver},K,B,Q_\mathsf{max}),\\
+D ={}& H(\mathsf{CBOR}(\Gamma)).
+\end{aligned}
 \]
-The storage trie then applies Ethereum's hashed-key rule to this logical key. This layout is a consumed interface. Lock digests remain provable after redemption and cannot be deleted to reclaim storage.
+The domain separator $d_\mathsf{cfg}$ and version select the encoding. The network $\alpha$, genesis trust-base entry identifier $g_\mathsf{r}$, execution genesis $g_\mathsf{e}$ and chain identifier $\chi$ determine the native type and asset identifier under distinct hash domains. The configuration names the EVM partition and shard, a distinct aggregation partition, the vault, the native asset marker $a_\mathsf{A}$, the verification rules and verifier address and code hash. It fixes the segment size $K$, bucket count $B$ and maximum liability $Q_\mathsf{max}$.
 
-\subsection{Enshrined Backing Reason}
+\paragraph*{ERC-20 custody.}
+Any issuer can use a fixed-supply template or a template with a fixed mint authority and supply cap. WUCT is one example of ERC-20 custody. For a token at address $a_\mathsf{token}$, separate domain hashes of $(\chi,a_\mathsf{token},g_\mathsf{e})$ determine $a_\mathsf{A},\mathsf{ty},\mathsf{aid}$. Version~3 of $\Gamma$ appends the token address, factory generation and a commitment to verification dependencies. Each generation associates one vault and recovery verifier with each activated token. Recipients authenticate the token's creation and issuance rules, the factory and the certified activation binding the token, vault, recovery verifier, domain and code hashes. A symbol conveys no authority.
 
-The immutable mint reason under tag $\mathsf{ENSHRINED\_TAG}$ is the CBOR array $(1,\chi,a_\mathsf{V},a_\mathsf{A},n)$. A separate attached backing witness contains a recent EVM UC and the account/storage proof of $\mathsf{lockDigest}[n]$. Witness replacement does not change the reason, token identifier, signed transaction or certified history.
+\paragraph*{Deployment identity.}
+For either asset, recipients authenticate the immutable vault, both verification routes, the seal spacing and the continuous execution history for the designated genesis and partition. The digest $D$ alone cannot establish that history. A replacement vault has a distinct domain even if the asset identifier remains unchanged. Each claim remains payable only from its original vault. No administrator can redirect a payment.
 
-Every recipient verifies the witness against its authenticated current root history and the pinned chain configuration. A recent proof of the permanent digest refreshes historical backing without changing token identity. Alternatively, an old proof must be authenticated through the checkpoint/ancestry path of Appendix~\ref{app:evm-proof-export}. An old certificate signed by retired keys alone is insufficient. The bundle is self-contained for offline verification once the recipient has a sufficiently recent trusted checkpoint; assembling a fresh bundle may require a proof service.
+\paragraph*{Assumptions.}
+The bridge assumes binding hashes, unforgeable owner authorization, certified single spending, correct execution and authenticated historical root authority. Holders trust aggregators for inclusion and protect their private keys and deposit secrets. Progress also requires active holders or their agents, available proof data and access to execution at market fees.
 
-\subsection{Verification}
+\subsection{Certification and Receipt Proofs}\label{app:nb-primitives}
+
+Check each certificate under its own seal epoch in the signed Unicity Trust Base history. Anchor the history at the trusted genesis or a trusted checkpoint (Sec.~\ref{sec:evm-evidence}). Verify each successor entry under its predecessor's quorum. Let $g$ be the genesis epoch and $T$ the last epoch of the contiguous authenticated history held by the recipient or imported into the on-chain registry. The claimant cannot select $T$. For epoch $e$ and root round $r$, require
+\[
+g\le e\le T,\qquad r\ge r_e,\qquad e<T\ \Longrightarrow\ r<r_{e+1},
+\]
+where $r_e$ is the start round of epoch $e$. Valid signatures of distinct members must contribute at least $\lfloor 2W_e/3\rfloor+1$ of total weight $W_e$.
+
+Only the latest authenticated epoch has an open upper bound. During import lag, safety relies on the retired quorum signing nothing after the switch. Before paying for submission, the payer checks that the destination has imported all required epochs. Missing authority defers verification. This historical rule is independent of the live admission window in Sec.~\ref{sec:gov-invariants}. An old deposit needs no new signature.
+
+Verify the network, partition, shard and complete paths binding the input record, technical record hash and shard configuration hash to the seal. Aggregation and EVM certificates need not share a seal. For an EVM event let
+\[
+w=(1,UC,b,i,k,\pi)
+\]
+contain the certificate, canonical block header, transaction index, receipt-local log index and receipt-trie path. Require the configured EVM partition and shard, $H_\mathsf{E}(b)=UC.IR.\mathsf{blockHash}$ and $b.\mathsf{stateRoot}=UC.IR.h$. The certificate must cover the block that executed the transaction. Verify $\pi$ under $b.\mathsf{receiptsRoot}$ at key $\mathsf{RLP}(i)$, consuming the complete path. Require a successful receipt and check the emitter, topics and canonical data of log $k$. The same rule authenticates deposit, activation, seal and continuation events with their respective emitters.
+
+\subsection{Deposit and Backing}\label{app:nb-deposit}
+
+\paragraph*{Deposit intent.}\label{app:nb-order}
+Before transferring value the depositor durably retains a fresh unpredictable 32-byte secret $r$ or its unique derivation inputs. The depositor supplies a signature predicate $\predi_0$ and the commitment
+\[
+\rho=H_\mathsf{E}(d_\mathsf{secret}\Vert D\Vert r).
+\]
+The commitment hides the future identifier from observers of the deposit until disclosure of $r$ in the mint reason. From that point, mint availability depends on trusted inclusion. The opening gives no spending authority.
+
+\paragraph*{Deposit transition.}\label{app:nb-op}
+Let $n$ be the last deposit index and $Q$ the outstanding liability, both initially zero. For native UCT the credit $v$ equals the value received. For an ERC-20 deposit with request $u$ and minimum credit $v_\mathsf{min}$, require prior vault balance at least $Q$, measure the vault increase $v$ and depositor debit $\delta$, and require
+\[
+0<v_\mathsf{min}\le v\le u,\qquad 0\le\delta\le u.
+\]
+Given a valid owner, $v>0$, $Q+v\le Q_\mathsf{max}$ and an unexhausted counter, the vault atomically receives the asset, increments $n$, adds $v$ to $Q$ and emits $(n,D,v,\rho,\predi_0)$, additionally identifying the token address for ERC-20. There is no per-deposit storage or cancellation. Unsolicited transfers create no mint entitlement.
+
+\paragraph*{Receipt-backed mint.}\label{app:nb-backing-reason}\label{app:nb-finality}
+After certification of the deposit, the depositor forms the reason $J$ under tag \texttt{39051} and derives the root token identifier as follows.
+\[
+J=(1,D,n,r,w),\qquad
+s_n=H(d_\mathsf{salt},D,n,r),\qquad
+\mathsf{id}=H(s_n,\alpha).
+\]
+The entire reason, including $w$, is part of the signed mint. Every mint in this profile uses tag \texttt{39050} for the value data, with version~1, a single positive amount for $\mathsf{aid}$ and a null memo.
+
+\paragraph*{Backing verification.}\label{app:nb-backing}
+In addition to the generic mint checks, require the prescribed tag, version, domain, network and type. Authenticate $w$ as in Sec.~\ref{app:nb-primitives} and require the deposit event from $a_\mathsf{V}$ for the configured asset and index $n$. Recompute $\rho$ and $s_n$ from the opening. Require exact agreement of the commitment, mint salt, first owner and credited amount with the authenticated deposit and these derivations.
+
+\paragraph*{Uniqueness.}\label{app:nb-in-security}
+The pair $(D,n)$ identifies one deposit. Binding of $\rho$ fixes its opening and hence its token identifier. Every valid presentation of that deposit consumes the same mint source. Certified single spending therefore permits at most one root mint. Loss of the opening before minting can leave the deposit unusable.
+
+\subsection{Lineage Verification}\label{app:nb-lineage}
+
+A part carries a sequence of levels from the deposit-backed mint to that part. Each level contains a certified mint followed by its certified transfers. Every nonfinal level ends in a split burn. A held part ends under a signature predicate. A return requires a final burn at the last level. Continuing transfers have a signature recipient and null auxiliary data. This profile admits no merge.
+
+\paragraph*{Certified spends.}
+Verify each mint and transfer from its source predicate and state (Secs.~\ref{sec:mint-tx} and~\ref{sec:transfer-tx}). Use the transaction hash of Sec.~\ref{app:hash-derivations}. In this profile the prior state hash in the state update carries the two-byte SHA-256 identifier. Thus $\sthash'=H(\mathtt{0000}\Vert\sthash,x)$, with $x=\mathsf{id}$ at mint and the transfer mask thereafter. The source identifier uses the raw state hash. Require canonical low-$S$ token signatures with recovery identifier $0$ or $1$ (Sec.~\ref{sec:recoverable-signatures}). Check that the source identifier $\mathsf{sid}$ routes to the certified aggregation shard and that $H(\txhash,\tau)$ is its leaf value. Require $\tau$ no later than the certified input time and $\tau<\tau_Q$ for an explicit timeout. Replacing an inclusion path preserves the transaction and reference time.
+
+Maintain a set of spent source identifiers across the entire lineage. Reject a repeated identifier. For each complete seal, partition and shard, require all occurrences to agree on the certificate claim, including the input record, configuration and certified root. This consistency check includes the deposit certificate. Each claim still requires authentication.
+
+\paragraph*{Split edge.}
+Let the parent have identifier $\mathsf{id}_p$ and value $v_p$. For each distinct child identifier $\mathsf{id}_j$, compute the output commitment of Sec.~\ref{app:split-output-commitment} with the enshrined output domain and the child's request timeout appended. The mint reason is excluded. Commit the allocations in the RSMST of Sec.~\ref{sec:token-splitting}, and let $M$ be its sole manifest root. Certify the parent's burn of the exact manifest before deriving
+\[
+\lambda=H(d_\mathsf{parent}\Vert D\Vert\mathsf{id}_p\Vert
+ \mathsf{sid}_\mathsf{split}\Vert\txhash_\mathsf{split}\Vert M\Vert
+ \mathsf{u}_{256}(v_p)).
+\]
+Here $\mathsf{u}_q$ encodes an unsigned integer in $q$ big-endian bits. The next level's signed reason must be tag \texttt{39044} applied to $(2,\lambda)$. Check its type and network and verify the accompanying allocation path for the child's identifier, output commitment and amount against both $M$ and the full sum $v_p$. The link refers only to the immediately preceding split. It permits separate transport of ancestor evidence while requiring every ancestor to verify.
+
+\subsection{Return Burn and Verdict}\label{app:nb-return}\label{app:nb-verifier}
+
+The holder chooses a nonzero recipient $a_\mathsf{r}\ne a_\mathsf{V}$ and a minimum payment segment $a$. A certified seal of segment $j$ establishes $a=j+1$ as a lower bound on the current index. Genesis gives $a=0$. A stale bound adds proof work and a future bound can delay payment indefinitely. The holder burns the whole part of value $v$ with the exact encoding $R$ under tag \texttt{39052} and predicate $\predi_\mathsf{burn}(H(R))$. Define
+\[
+\begin{aligned}
+R&=(1,D,a_\mathsf{A},a_\mathsf{r},v,a),\\
+\mathsf{btid}&=H(d_\mathsf{burn},\mathsf{sid}_\mathsf{b},\txhash_\mathsf{b}),\\
+\eta&=H(d_\mathsf{redemption},D,\mathsf{btid}),\\
+V&=(D,\eta,a,a_\mathsf{A},a_\mathsf{r},v).
+\end{aligned}
+\]
+The native domain constants are distinct from those of the external profile. Only a verified terminal burn yields verdict $V$. Neither the proof presentation nor the payer enters $\eta$. The signed index fixes the start of the absence proof. Its starting hash can be supplied later.
+
+\subsection{Verification in Successive Transactions}\label{app:nb-relation}
+
+The ordinary route verifies the complete evidence $E$ in one transaction. The recovery route evaluates the same relation in bounded steps. Let $S$ commit to the deployment and verifier identities, verification rules, evidence length and ordered Merkle root of the indexed pages of $E$. Each step authenticates precisely the pages needed for its next operations.
+
+The verification state consists of a sequence number, phase, position in $E$, remaining level and transfer counts, current owner, state hash, token identifier and value, any pending split link and manifest root, and authenticated roots for the source set and certificate map. Initially both collections are empty and the next operation is the root mint.
+\begin{enumerate}
+\item A mint step verifies the root backing or discharges the pending split edge. A transfer step verifies the next spend, updating ownership or closing the level. Each step authenticates the old set and map entries before applying the changes in Sec.~\ref{app:nb-lineage}.
+\item An unfinished group of operations emits a progress record binding $S$, the incremented sequence number and a digest of the resulting state. Resumption requires a certified successful receipt from the pinned recovery verifier and an exact opening of that state for $S$.
+\item Only the final return, with every obligation discharged and all of $E$ consumed, emits a completion record binding $S$, the sequence number and $V$.
+\end{enumerate}
+Induction on the consumed prefix shows that each authenticated state equals the result of ordinary verification up to the same position. The page commitment fixes the input and the collection roots preserve checks across boundaries. Thus every completed partition of $E$ yields the same $V$. An intermediate record authorizes no payment. The vault stores no state per session.
+
+\subsection{Payment Segments}\label{app:nb-state}
+
+Let $K=2^h$ and $B=2^b\le K$. Write $\beta(\eta)$ for the highest $b$ bits of $\eta$. The vault state is
+\[
+\Sigma=(n,Q,c,m,H_c,H_{c-1},S_0,S_1,T_0,T_1,s),
+\]
+where $c$ is the current segment, $m<K$ its population and $s$ the last seal height. Initially $c=m=0$ and $s$ and the previous head are absent. For $p=c\bmod 2$, the live positions of $S_p$ are $0,\ldots,m-1$. When $c>0$ the other buffer holds all $K$ payments of segment $c-1$. Each live position in $T_p$ holds the bucket tag of the corresponding identifier in $S_p$. Stale positions are ignored.
+
+To seal segment $j$, sort its actual payments as unsigned integers $z_0<\cdots<z_{K-1}$. Let $M_j$ be the complete ordered binary Merkle root with leaves and internal hashes
+\[
+\ell_i=H_\mathsf{E}(00_\mathsf{hex}\Vert z_i\Vert z_{(i+1)\bmod K}),
+\qquad F(l,r)=H_\mathsf{E}(01_\mathsf{hex}\Vert l\Vert r).
+\]
+The archive heads satisfy
+\[
+\begin{aligned}
+H_0 &= H_\mathsf{E}(d_\mathsf{genesis}\Vert D\Vert\mathsf{u}_{16}(K)),\\
+H_{j+1} &= H_\mathsf{E}(d_\mathsf{step}\Vert D\Vert\mathsf{u}_{64}(j)\Vert H_j\Vert M_j).
+\end{aligned}
+\]
+An absence proof opens leaf $i$ with endpoints $l,u$ and exactly $h$ ordered siblings. The successive low bits of $i$ select the left or right position from the leaf upwards. Require
+\[
+\begin{cases}
+l<\eta<u & 0\le i<K-1,\\
+l>u\ \land\ (\eta>l\ \lor\ \eta<u) & i=K-1.
+\end{cases}
+\]
+The last leaf covers the exterior gap. Strict comparisons exclude every paid identifier, including the smallest and largest.
+
+\subsection{Absence and Final Settlement}\label{app:nb-redemption}
+
+Starting at $a$, fold the segment roots obtained from successive gap proofs for $\eta$ using the archive recurrence. Supply a starting head only for a nonempty interval. For a recovered claim, a certified completion can initiate this fold. Each intermediate advance verifies a nonempty consecutive group of gaps and emits a record binding $S$, the incremented sequence number, $V$, the next index $t$ and the resulting head. The next advance or settlement authenticates the preceding completion or advance by its certified receipt. An advance has no custody effect and its head is provisional until compared with a stored head.
+
+Algorithm~\ref{alg:nb-redemption} takes the ordinary verdict or an authenticated recovery record. For an ordinary verdict or a completion, $t=a$. For an advance, use its certified $t$ and head. In all cases $P$ is the number of remaining gap proofs supplied for settlement.
 
 \begin{algorithm}[!htbp]
-\caption{Enshrined Backing Mint-Reason Verification}\label{alg:bridge-backing-enshrined}
+\caption{Enshrined Settlement at EVM Height $q$}\label{alg:nb-redemption}
 \begin{algorithmic}[0]
-\Function{VerifyEnshrinedBackingReason}{$D_\mathsf{mint},\mathcal{T},\mathcal{C},w_\mathsf{lock}$}
- \State $(\mathsf{ver},\chi',a'_\mathsf{V},a'_\mathsf{A},n)\gets\Call{DecodeEnshrinedReason}{D_\mathsf{mint}.\mathsf{reason}}$
- \State ensure($\mathsf{ver}=1$ and $(\chi',a'_\mathsf{V},a'_\mathsf{A})=(\mathcal{C}.\chi,\mathcal{C}.a_\mathsf{V},\mathcal{C}.a_\mathsf{A})$)
- \State ensure($D_\mathsf{mint}.\mathsf{ty}=\mathcal{C}.\mathsf{ty}$ and $D_\mathsf{mint}.\alpha=\mathcal{T}.\alpha$)
- \State $(h,\pi_\mathsf{s})\gets\Call{AuthenticateEVMState}{w_\mathsf{lock},\mathcal{T},\mathcal{C}}$
- \State $\mathsf{id}\gets H(D_\mathsf{mint}.\mathsf{salt},D_\mathsf{mint}.\alpha)$
- \State $h_\mathsf{rcpt}\gets H(\mathsf{CBOR}(D_\mathsf{mint}.\predi'))$
- \State $v_g\gets$ value for $\mathcal{C}.\mathsf{aid}$ in $\Call{Assets}{D_\mathsf{mint}.\mathsf{ty},D_\mathsf{mint}.\auxd'}$
- \State $\mathcal{K}\gets(a'_\mathsf{A},\mathcal{C}.\mathsf{ty},\mathcal{C}.\mathsf{aid},v_g,\mathsf{id},h_\mathsf{rcpt})$
- \State $d\gets H(\mathsf{LOCK\_DOMAIN},\chi',a'_\mathsf{V},n,\mathcal{K})$
- \State ensure($\mathsf{VerifyStateProof}(h,a'_\mathsf{V},\kappa(n),d,\pi_\mathsf{s})=1$)
- \State \Return $1$
+\Function{Settle}{$V,t,h_t,P,\langle\pi_j\rangle_{j=t}^{t+P-1}$}
+  \State Require the configured domain and asset in $V$, $0<v\le Q$ and $a_\mathsf{r}\notin\{0,a_\mathsf{V}\}$
+  \State $e\gets t+P$, \quad $p\gets c\bmod 2$
+  \State ensure($a\le t\le e$ and $(e=c$ or $(c>0$ and $e=c-1))$)
+  \If{$e>a$}
+    \State Set $h\gets h_t$ from the advance if $t>a$, or from the payer if $t=a$
+    \State Verify the gaps for $\eta$ and fold their roots into $h$ in order over $[t,e)$
+    \State ensure($h=H_e$)
+  \EndIf
+  \State Check the live positions of $S_p$ tagged $\beta(\eta)$ and reject equality with $\eta$
+  \If{$e<c$}
+    \State Apply the same check to all $K$ positions of $S_{1-p}$
+  \EndIf
+  \State $S_p[m]\gets\eta$, \quad $T_p[m]\gets\beta(\eta)$, \quad $Q\gets Q-v$, \quad $m\gets m+1$
+  \State Publish $(\eta,a_\mathsf{r},v)$
+  \If{$m=K$}
+    \State Require room to increment $c$ and either $s=\bot$ or $q\ge s+\Delta_\mathsf{seal}$
+    \State Compute $M_c,H_{c+1}$ and publish $c,H_c,H_{c+1}$ and the sorted identifiers
+    \State Retain the two newest heads, set $s\gets q$, $c\gets c+1$ and $m\gets0$
+  \EndIf
+  \State Pay $v$ to $a_\mathsf{r}$
 \EndFunction
 \end{algorithmic}
 \end{algorithm}
 
-$\mathsf{AuthenticateEVMState}$ verifies the complete certificate and full chain/configuration binding, then applies recent-checkpoint or historical-ancestry authentication. It returns the state root whose storage is proved. It makes no external query during verification. Mint backing witnesses and aggregator leaf anchors are different proofs, even when both rely on the same root authority.
+Only $e=a$ omits the head input and check. In particular, a certified advance with an empty final suffix still requires equality with $H_e$. An endpoint prepared for the current segment tolerates one intervening seal. After a second seal the payer extends the proof for the same burn.
 
-\subsection{Settlement}
+Deposits and settlement exclude reentrancy. An ERC-20 payout requires sufficient prior backing, a vault debit of exactly $v$ and a recipient increase of exactly $v$. A failed check, premature seal or failed payment rolls back the entire transition, including logs and any seal. A later attempt uses the same signed destination.
 
-The vault obtains trust-base bodies only from authenticated registry state. Live anchors must pass the round age, epoch-interval and future-round checks of Sec.~\ref{sec:gov-invariants}. A stale anchor must be refreshed and a not-yet-imported future anchor retried after root progress; carrying a signature does not remove these conditions. A multi-shard return bundle verifies one shared seal and all required shard paths (Sec.~\ref{app:bridging-anchor}).
+\subsection{Safety and Custody}\label{app:nb-security}\label{app:nb-custody}
 
-Direct and succinct paths implement the same semantic redemption relation on their common admitted token profile. They have different witness formats, budgets and batching limits. Direct verification is atomic and metered; an over-budget history uses the succinct path. The succinct verifier must bind the same network/configuration, live trust-base context, nullifier transition, lock references and release leaves. The vault's permanent lock mapping discharges structural backing obligations during redemption, so redemption does not need to reverify an aged mint witness.
+\paragraph*{At most one payment.}
+Suppose $\eta$ was paid in segment $j$. Every route derives the same $\eta$ and signed $a$, so $a\le j\le c$. If $j<e$, the fold covers $j$. Binding of the indexed hash chain at $H_e$ fixes each preceding head and segment root back to $a$, even across advances. A strict gap containing a paid identifier cannot open against that root. If $j\ge e$, the current or previous buffer still contains $\eta$ and its deterministic tag selects it for comparison. Thus a second payment fails even across distinct sessions and routes.
 
-Releases first consume the nullifier and credit a withdrawable balance, with reentrancy-safe claims. The enshrined interpretation of Algorithm~\ref{alg:bridge-settle} replaces its transfers with these credits and uses certified root rounds for the optional relayer-fee deadline. A direct or succinct failure changes neither nullifiers nor credits. Concurrent proofs against an old nullifier root require rebasing; services cannot promise absence of retries.
-
-\subsection{Custody Accounting}
-
-Let $L$ be cumulative locked native value, $D$ cumulative redemption value already credited after verified burns, and $P$ cumulative value actually paid to claimants, including relayer shares. Define outstanding backing $O=L-D$ and unpaid credits $C=D-P$. Then
+\paragraph*{Conservation.}
+Let $L$ be cumulative deposit credits, $P_\mathsf{paid}$ cumulative payments and $X$ surplus received outside deposits. For each vault,
 \[
- \mathsf{vaultBalance}=O+C+X=L-P+X,\qquad 0\le P\le D\le L,
+0\le P_\mathsf{paid}\le L,\qquad Q=L-P_\mathsf{paid},\qquad
+\mathsf{balance}=Q+X .
 \]
-where $X$ accounts for unexpected incoming value separately. Neither credits nor $X$ create a new mint entitlement. The Execution-layer circulating supply is at most $O$, allowing locks not yet minted and burns not yet redeemed. It is not generally equal to vault balance and is not automatically observable by one global query in a peer-to-peer execution system.
+These equalities follow by induction on successful deposits and payments, assuming truthful balances and no independent loss of custody. Each root mint is unique. At each split, the sum of distinct certified children is at most the parent value, and a spent parent cannot also return. Hence circulating claims plus unpaid valid return burns are at most $Q$. Unminted deposits can make the bound strict. Neither bridging nor wrapping increases native supply.
 
-The invariants are checked over local ledgers and complete controlled histories in tests. Public monitoring reports known liabilities and coverage of off-chain observations rather than claiming exhaustive circulating-supply measurement. One-way launch is not a public bridge milestone; both mint backing and redemption must work.
+\subsection{Work and Progress}\label{app:nb-history}
 
-\section{Shared Parameters}\label{app:bridging-params}
+Lineage work grows with the number of certified spends and the lengths of their proof paths. Historical absence over $[a,e)$ requires $(e-a)\log_2 K$ sibling hashes. Recent scans cover at most $2K-1$ live identifiers even if every tag agrees. A sealing payment additionally sorts $K$ identifiers. The vault retains $2K$ identifier slots and bounded metadata. Public segment history grows with the number of payments.
 
-The table below fixes the bridge's free parameters with initial defaults. The \textbf{Status} of each entry reads: \emph{Fixed} --- determined by this specification; \emph{Default} --- a RECOMMENDED value a deployment SHOULD adopt unless it has a specific reason otherwise; \emph{Rule} --- a mandatory derivation constraint; \emph{Chain} / \emph{Policy} --- deployment- or chain-specific, to be chosen and published before deployment of the source chain contracts. Every value, once chosen, MUST be frozen and published so that wallets, provers, and the vault agree.
+Before signing an irreversible burn, the holder checks the full route against certified state, including evidence and receipt sizes, per-transaction capacity, the gaps already owed, a reserve for further seals and retries, and the payer's funds and available nonces. For native admission the recipient must have empty code and a nonzero account nonce at the certified admission block. ERC-20 admission requires the recovery route. A valid holding outside the admitted bounds has no assured return route.
 
-\begin{longtable}{p{3.0cm}p{4.2cm}p{2.0cm}p{3.4cm}}
-\textbf{Parameter} & \textbf{Default / value} & \textbf{Status} & \textbf{Notes} \\
-\hline
-\endhead
-\multicolumn{4}{l}{\textit{Hashing and identifiers}}\\
-\hline
-$H$ & $\mathsf{SHA\text{-}256}$ over deterministic CBOR & Fixed & all bridge hashes and digests \\
-$\mathsf{ver}$ & $1$ & Fixed & version of backing and return reasons \\
-\hline
-\multicolumn{4}{l}{\textit{Domain separators and CBOR tags}}\\
-\hline
-$\mathsf{CFG\_DOMAIN}$    & \texttt{"UNICITY\_BR\_CFG"}  & Default & separator in $h_\mathsf{cfg}$ \\
-$\mathsf{LOCK\_DOMAIN}$   & \texttt{"UNICITY\_BR\_LOCK"} & Default & separator in lock digest $d$ \\
-$\mathsf{NUL\_DOMAIN}$    & \texttt{"UNICITY\_BR\_NUL"}  & Default & separator in nullifier $\eta$ \\
-$\mathsf{BACKING\_TAG}$   & CBOR tag \texttt{39047}        & Default & genesis backing reason, external chain \\
-$\mathsf{REASON\_TAG}$    & CBOR tag \texttt{39048}        & Default & return reason $\mathcal{R}$ \\
-$\mathsf{ENSHRINED\_}\allowbreak\mathsf{TAG}$ & CBOR tag \texttt{39049}        & Default & genesis backing reason, enshrined partition (Sec.~\ref{app:bridging-enshrined}) \\
-\hline
-\multicolumn{4}{l}{\textit{Encodings}}\\
-\hline
-Amounts $v,v_\mathsf{f}$ & unsigned, $<2^{256}$, minimal big-endian, $\le 32$ bytes & Fixed & as split amounts (Sec.~\ref{app:rsmst}) \\
-Addresses $a_\mathsf{V},a_\mathsf{A},a_\mathsf{r},a_\mathsf{f}$ & $20$ bytes & Chain & EVM-class default; set by $\chi$ \\
-$\mathcal{C},\mathcal{K},\mathcal{R}$, backing reason, lock event, release leaf, lock ref & fixed-width CBOR arrays, stated field order & Fixed & deterministic CBOR, consumed completely \\
-\hline
-\multicolumn{4}{l}{\textit{Derivations (mandatory)}}\\
-\hline
-$h_\mathsf{cfg}$ and $a_\mathsf{A}$ & jointly from one config & Rule & Sec.~\ref{app:bridging-config} \\
-Nullifier $\eta$ & per Sec.~\ref{app:bridging-nullifier} & Rule & binds $h_\mathsf{cfg}$ and the certified burn leaf \\
-Lock digest $d$ & per Sec.~\ref{app:bridging-lock-op} & Rule & vault-stored at bridge-in \\
-Lock key $\kappa$ & $H(\mathsf{id},h_\mathsf{rcpt},v)$, Sec.~\ref{app:bridging-lock-op} & Rule & vault uniqueness key and genesis-to-lock locator \\
-Order & genesis certified before the lock is submitted & Rule & Sec.~\ref{app:bridging-order} \\
-Batch witness order & per Sec.~\ref{app:bridging-primitives} & Rule & witness $k$ vs.\ root after inserts $0..k{-}1$ \\
-\hline
-\multicolumn{4}{l}{\textit{Nullifier accumulator}}\\
-\hline
-Tree type & radix sparse Merkle tree (Sec.~\ref{app:rsmt}) & Default & native non-inclusion; key $=\eta$ \\
-Key space & $256$-bit, sparse & Fixed & $\eta \in \bytes{32}$ \\
-Leaf value & fixed presence constant \texttt{0x01} & Default & only membership is needed \\
-Accumulator hash & $\mathsf{SHA\text{-}256}$ & Default & matches the Service SMT \\
-Empty root $A_\emptyset$ & empty-RSMT root ($\zerohash$) & Fixed & vault initialization \\
-\hline
-\multicolumn{4}{l}{\textit{Calldata commitment}}\\
-\hline
-$\Call{Commit}{}$ & deployment-fixed binding vector commitment & Rule & pinned by $\mathsf{vk}$ and the vault; EVM-class deployments use keccak-256 over fixed-width ABI encodings \\
-\hline
-\multicolumn{4}{l}{\textit{External finality}}\\
-\hline
-$\Call{LockFinal}{}$ realization & live query with $K$ confirmations & Chain & or carried inclusion proof vs.\ pinned $\chi$ anchor (Sec.~\ref{app:bridging-finality}) \\
-$K$ (confirmation depth) & $20$ (Tron-class); ``finalized'' (Ethereum L1) & Chain & set for $\chi$'s reorg resistance \\
-\hline
-\multicolumn{4}{l}{\textit{Batching and settlement}}\\
-\hline
-$B_{\max}$ (max batch size) & $64$ & Tunable & bounded by external block gas/energy \\
-Deadline $t_d$ & gates the fee only; principal always released & Fixed & Sec.~\ref{app:bridging-settlement} \\
-Fee constraint & $v_\mathsf{f} \le v$ & Fixed & enforced in circuit and vault \\
-\hline
-\multicolumn{4}{l}{\textit{Governance and proof system}}\\
-\hline
-Trust-base allow-list & timelocked add/rotate & Policy & for validator-set epochs \\
-Governance timelock $\Delta_\mathsf{gov}$ & $\ge 7$ days (suggested) & Policy & deployment-set \\
-Proof system & Groth16-wrapped STARK & Default & $\mathsf{vk}$ pinned per circuit version (Sec.~\ref{app:bridging-primitives}); changing it is a vault redeployment (Appendix~\ref{app:bridging-upgrades}) \\
-\end{longtable}
+Before submission the holder saves the lineage and signed request. After an interruption the holder resumes verification and refreshes stale proofs. Before each payout attempt the payer checks at one certified block that the burn remains unpaid, the endpoint is admissible and the payer nonce is current. Payers fund transactions at market fees separately from the principal. A payer may limit expenditure across both routes. There is no protocol ceiling on the total fee of a return. Failed transactions can exhaust the budget while the principal remains in custody.
 
-A deployment must select the chain-specific entries ($\chi$, the address width, $K$ or the external anchor), pinned $\mathsf{vk}$ for the chosen proof system, and publish the resulting $h_\mathsf{cfg}$ and the allowed trust-base hashes.
+For a fixed claim, progress requires available certified receipts and segment history, inclusion of funded transactions and a recipient able to receive the asset. If $g$ gaps are processed while $r$ new segments seal, an outstanding backlog of $d\ge g$ becomes $d-g+r$. Settlement requires a backlog of zero or one at execution. If the payment fills a segment, it must also meet the spacing rule. The seal-rate limit bounds arrivals but gives no payout deadline.
+
+\subsection{Parameters}\label{app:nb-params}
+
+The profile uses $K=64$, $B=16$, $0<Q_\mathsf{max}<2^{144}$, $0\le n<2^{56}$ and $0\le a,c<2^{48}$. Counters never wrap. The deployment fixes the positive minimum spacing $\Delta_\mathsf{seal}$ in EVM blocks between consecutive seals. The first seal needs no prior height. Only the payment filling a segment can seal it. The deployment also bounds proof objects and verification steps, and limits the complete receipt size for protected events so their proofs remain admissible.

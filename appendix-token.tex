@@ -264,9 +264,9 @@ All standard predicates that verify digital signatures ($\predi_\mathsf{sig}$, $
 
 \section{Mint-Reason Dispatch}\label{app:mint-reason-dispatch}
 
-Mint reasons are dispatched by CBOR semantic tag under the token type's pinned issuance policy. Tag \texttt{39044} denotes the split reason below; \texttt{39047} denotes external-chain backing; \texttt{39049} denotes enshrined backing (Appendix~\ref{app:bridging-enshrined}). Tag \texttt{39048} is a return reason, not an alternative mint authorization. An unknown tag, unsupported version or reason forbidden by the token type is rejected even if another registered verifier recognizes it.
+The token type fixes the permitted CBOR tags, versions and verification rules. Reject an unknown or disallowed reason even if another type admits it. The external backing reason (tag \texttt{1330002}) identifies a lock event whose finality is checked separately (Sec.~\ref{app:bridging-backing}). The enshrined backing reason (tag \texttt{39051}) includes the deposit opening and receipt proof in the signed mint (Sec.~\ref{app:nb-backing}). Tags \texttt{39048} and \texttt{39052} designate external and enshrined returns respectively. Neither authorizes issuance.
 
-For enshrined backing, the immutable reason is the lock-reference array. Its refreshable UC and EVM state proof are supplied in the token verification context, not in the signed mint bytes or token identifier. A recipient requires a complete authenticated witness but may replace that witness without changing the certified token. The initial enshrined type forbids split and merge reasons; generic split support does not override that policy.
+Tag \texttt{39044} denotes a split. The general encoding below embeds the burned source and allocation proofs. The enshrined type instead requires version~2 of the split reason, which binds the verified parent spend. The verifier checks the separately supplied ancestry and allocation path as specified in Sec.~\ref{app:nb-lineage}. The token type selects exactly one encoding.
 
 \section{Split Proof Encoding}\label{app:split-proof-encoding}
 
@@ -368,7 +368,7 @@ The verifier uses Appendix~\ref{sec:rsmst-verify-inclusion}.  It MUST reject an 
 
 \subsection{Split Mint Reason}\label{app:split-mint-reason}
 
-The mint-reason byte string of a split output contains CBOR semantic tag \texttt{39044} applied to this two-element array:
+In the general encoding, the mint reason of a split output carries CBOR tag \texttt{39044} over the following two-element array.
 
 \begin{longtable}{clp{9cm}}
 \textbf{Index} & \textbf{Type} & \textbf{Description} \\
