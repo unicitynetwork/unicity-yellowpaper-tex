@@ -409,7 +409,7 @@ The shard configuration $\mathcal{CD}[\beta,\sigma]$ (also written $\mathcal{CD}
 
 \subsubsection{Verification: $\mathsf{VerifyUnicityCert}$}\label{VerifyUnicityCert}\index{functions!VerifyUnicityCert}
 
-Verifies if unicity certificate is valid, based on unicity trust base as the root of trust.
+The verifier checks the Unicity Certificate against the Unicity Trust Base. Before relying on a historical state, the client must also check its connection to the finalized history (Sec.~\ref{sec:long-range}).
 Required records and path elements must be present and structurally valid before hashing. A shard path has exactly $|\sigma|$ siblings; an empty shard path is valid only for $\sigma=\emptystr$. Null path entries, malformed identifiers and inconsistent lengths are rejected, including by direct path-evaluation calls. This function authenticates the certificate chain itself. It does not, by itself, prove that a particular state identifier belongs to the shard named in $C^\mathsf{shard}$; that binding is checked by the proof verification functions below.
 
 \textbf{Input}:

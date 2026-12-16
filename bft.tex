@@ -1383,10 +1383,12 @@ The outgoing validators establish finality by the ordinary commit rule of Sec.~\
 Only after verifying finality may an outgoing validator sign $\overline T_{e+1}$. It recomputes the entry from the final record and state, checks it against its own derivation if it voted for that decision, and signs at most one successor body for $h_e$. The switch requires both the proof of finality and signatures of weight at least $k_e$ on that body. A client must verify the two statements separately when installing the handoff. The earlier endorsements of the proposed configuration cannot satisfy either check.
 
 \begin{ruledef*}{Retirement} \\
- At the switch the outgoing committee ceases signing for epoch $e$. This prohibition includes proposals, votes, timeouts, shard requests and endorsements. A validator selected again must use the authority of the successor assignment. A validator that leaves may serve previously authenticated records. No step after the switch may require a new signature from the retired committee.
+ After the switch, a client with the current signed UTB history or a sufficiently recent trusted checkpoint must reject any attempt to use the keys of epoch $e$ to replace a finalized state, reinstate an earlier state or authorize a new one. This rule applies even if the retired keys represent weight $k_e$ or more (Sec.~\ref{sec:long-range}).
 \end{ruledef*}
 
-The outgoing validators must preserve the evidence needed to install the successor before relinquishing authority. Each validator must disable signing for the old epoch before enabling any successor duty. If installation is interrupted, the validator must retain that decision across restart and resume verification without reopening the old epoch.
+As soon as a logical validator verifies the switch, it must stop signing proposals, votes, timeouts, certification requests and endorsements for the retired assignment. It must preserve that decision across restarts and verify its authority under the successor assignment before resuming any duty. Departing validators may continue to supply the evidence needed to install the successor. No subsequent step may require a new signature for epoch $e$.
+
+Validators may learn of the switch at different times. The protocol tolerates signatures from validators who are still unaware of it. Let $S$ contain all distinct signers of the same statement for epoch $e$, including any faulty signers. If $w_e(S)<k_e$, their signatures cannot form a quorum certificate or a valid Unicity Seal. Even if the signers have enough weight to attest to EVM execution, certification still requires a Consensus Layer quorum.
 
 \paragraph*{First round of the successor.}
 The incoming validators verify both proofs, the complete committed state under $R$ and the signing conditions of Sec.~\ref{sec:evm-start}. They derive a common initial parent from the network, successor entry, final change record and $R$. This parent represents the certified state immediately before round $n_{e+1}$. It has no proposer and cannot itself be committed as a block or used to issue a Unicity Certificate. Its identity is independent of the signatures supplied and of the round $q$ used to prove finality.
@@ -1399,7 +1401,7 @@ In the first ordinary block of the new epoch, the incoming committee applies the
 \paragraph*{If acknowledgement is delayed.}
 If the original decision permits recovery, the current committee may propose the last assignment acknowledged by the EVM once for the same parent $P$. It must verify the identity of the unacknowledged assignment and an exact match of the earlier members, keys, weights, payees and exposures. Certification of the acknowledgement ends this option.
 
-This is a new handoff from epoch $e+1$ to $e+2$. The current committee verifies the prior authorization in place of new readiness declarations and checks the continuity limits for the new handoff. The committee of $e+1$ must still commit the new handoff and endorse its successor. The committee of $e$ signs nothing. Only the newly installed assignment may certify the block extending $P$, and the seal transaction must account for both transitions in order.
+This is a new handoff from epoch $e+1$ to $e+2$. The current committee verifies the prior authorization in place of new readiness declarations and checks the continuity limits for the new handoff. The committee of $e+1$ must still commit the new handoff and endorse its successor. The recovery requires no new signature from the committee of $e$. Only the newly installed assignment may certify the block extending $P$, and the seal transaction must account for both transitions in order.
 
 \subsection{Safety and liveness}
 
@@ -1408,14 +1410,14 @@ This is a new handoff from epoch $e+1$ to $e+2$. The current committee verifies 
 \end{ruledef*}
 
 \begin{proof}
-Assume that signatures cannot be forged, that the commitments resist collisions and that Byzantine validators hold weight less than $W_e/3$ in each assignment. Honest validators preserve the voting and locking rules of the consensus protocol across restarts. For two outgoing quorums $S_1$ and $S_2$,
+Assume that commitments resist collisions and that, while each assignment is active, signatures cannot be forged and Byzantine validators hold weight less than $W_e/3$. Honest validators preserve the voting and locking rules of the consensus protocol across restarts. For two outgoing quorums $S_1$ and $S_2$,
 \[
  w_e(S_1\cap S_2)\ge w_e(S_1)+w_e(S_2)-W_e
                   \ge 2k_e-W_e>W_e/3 .
 \]
 Thus the intersection includes an honest signer. By the safety of consensus within epoch $e$, incompatible branches cannot both commit. In particular a committed abort and a committed handoff for the same attempt are mutually exclusive. Once the handoff is committed, every descendant in epoch $e$ preserves $R$, so a later attempt cannot replace the decision.
 
-Two different certified successor bodies would require an honest member of the intersection of their endorsing quorums to sign both for the same predecessor. The endorsement rule forbids this. The verified control record and checkpoint bind the successor to $R$. Every incoming validator checks that state before voting and derives the same initial parent. The outgoing committee cannot certify a change beyond $R$, and the incoming committee can extend only that state. Applying the same argument to each successor proves the claim for the entire history. The proof uses the intersection of two quorums within one epoch and requires no honest signer common to successive committees.
+Two different certified successor bodies would require an honest member of the intersection of their endorsing quorums to sign both for the same predecessor. The endorsement rule forbids this. The verified control record and checkpoint bind the successor to $R$. Every incoming validator checks that state before voting and derives the same initial parent. The outgoing committee cannot certify a change beyond $R$, and the incoming committee can extend only that state. This argument applies at each handoff and requires no honest signer common to successive committees. Section~\ref{sec:long-range} addresses the separate question of how a client verifies that history if retired keys are later compromised.
 \end{proof}
 
 \paragraph*{Progress.}
@@ -1439,7 +1441,7 @@ For the enshrined EVM, the handoff determines the changes to the paired roles. F
  Before signing a certification request, a shard validator must verify the latest certificate, the hash of the technical record and the configuration for the authorized round. It must belong to that assignment and have synchronized to the certified parent. Consensus validators check requests against the same assignment and threshold.
 \end{ruledef*}
 
-An incoming shard validator may obtain the ledger from its peers and verify it against the certified state. A departing validator stops signing when its assignment ends. It must keep the ledger available to its successors until they have certified their first round, subject to any longer retention obligations. A proposal to join or leave cannot change either duty.
+An incoming shard validator may obtain the ledger from its peers and verify it against the certified state. A departing validator must stop signing for that shard as soon as it verifies that its assignment has ended. It must keep the ledger available to its successors until they have certified their first round, subject to any longer retention obligations. A proposal to join or leave cannot change either duty.
 
 \section{Verification across Epochs}\label{sec:ddrc}
 
@@ -1467,9 +1469,25 @@ For each entry the client checks that identities and keys are unique and recompu
 
 \subsection{Unicity Seals}\label{sec:epoch-seals}
 
-For an ordinary seal $C^\mathsf{r}$, let $e=C^\mathsf{r}.e_r$ and $n_r=C^\mathsf{r}.n_r$. The verifier checks the network and the signed root. It requires valid signatures of weight at least $k_e$ under $T_e$. It requires $n_e\le n_r$ and, once it knows $T_{e+1}$, also $n_r<n_{e+1}$. A missing entry cannot be replaced by the current committee's keys. An older certificate remains evidence of the state certified in its own epoch. The verifier must separately check whether the statement authorizes the operation in question.
+For an ordinary seal $C^\mathsf{r}$, let $e=C^\mathsf{r}.e_r$ and $n_r=C^\mathsf{r}.n_r$. The verifier checks the network and the signed root. It requires valid signatures of weight at least $k_e$ under $T_e$. It requires $n_e\le n_r$ and, once it knows $T_{e+1}$, also $n_r<n_{e+1}$. A missing entry cannot be replaced by the current committee's keys. For a historical claim, the client must also establish that the certified state belongs to the accepted history (Sec.~\ref{sec:long-range}).
 
-When following the chain, clients compare authenticated pairs $(e,n_r)$ in lexicographic order. They verify the intervening handoffs and the continuity of the shard state before accepting a higher epoch. This matters when an outgoing quorum used a later round $q\ge n_{e+1}$ to prove the same terminal state $R$ before the switch. Such a proof must match the final control record and the exact shard state at the boundary. It can establish finality for the handoff even though its round lies outside the interval for ordinary seals. It cannot authorize another shard update, trigger a rollback or advance the ordinary progress used by governance. A client lacking the handoff evidence must obtain it before acting on such a proof.
+When following the chain, clients compare authenticated pairs $(e,n_r)$ in lexicographic order. They verify the intervening handoffs and the continuity of the shard state before accepting a higher epoch. The proof of a handoff may refer to a round $q\ge n_{e+1}$ of the outgoing epoch. Such a proof must match the final control record and the exact shard state at the boundary. It can establish finality for the handoff even though its round lies outside the interval for ordinary seals. It cannot authorize another shard update, trigger a rollback or advance the ordinary progress used by governance. A client lacking the handoff evidence must obtain it before acting on such a proof.
+
+\subsection{Protection against Long-Range Attacks}\label{sec:long-range}
+
+In a \emph{long-range attack}\index{long-range attack}, a party that acquires retired signing keys tries to persuade a client to accept a different past state or a history that diverges from the one the Consensus Layer finalized. A signature authenticates the stated round but does not prove when the signer produced it. The round limits in Sec.~\ref{sec:epoch-seals} therefore cannot by themselves establish that an old certificate belongs to the finalized history.
+
+A client that has followed the Consensus Layer retains its verified UTB entries. A new or long-offline client independently confirms a sufficiently recent entry as in Sec.~\ref{sec:evm-start}. It checks the predecessor hashes back to the epoch in question and verifies subsequent handoffs in order. The client must reject a different body for any authenticated entry, even if the alternative history contains more rounds or signatures.
+
+For a closed epoch $e$, the state commitment in $T_{e+1}$ binds the terminal Unicity Tree root $R$ and the last certified EVM block (Appendix~\ref{app:evm-checkpoint}). Replacing either would change the entry identifier and every subsequent predecessor link, assuming collision resistance. The client can thus detect a change to the boundary state. The UTB does not record every seal issued during the epoch.
+
+\begin{ruledef*}{Historical State} \\
+ Before relying on an old certificate, the client must match the claimed state to its own verified history or verify a proof connecting that state to an authenticated checkpoint. If the evidence is missing, the client must withhold acceptance. It must never replace a more recent finalized state with an earlier one on the strength of old signatures.
+\end{ruledef*}
+
+For example, a client can establish that a deposit occurred by verifying the receipt and tracing parent hashes from a later checkpoint to the block containing the receipt (Appendix~\ref{app:nb-primitives}). For an aggregation shard, the client can verify a retained leaf against the shard root authenticated at the boundary. This proves inclusion of that leaf. If a claim depends on a particular earlier state or time, the client must also verify that fact. If someone signs the same statement again, the client can verify the original fact but cannot infer when the additional signature was made.
+
+For decisions after the trusted reference, the client relies on the quorum assumptions of each intervening epoch. If the reference has become too old to justify those assumptions, the client must obtain a fresh independent reference before accepting an extension.
 
 \subsection{Fixed Assignments and Single Validators}\label{ch:m-rc}
 

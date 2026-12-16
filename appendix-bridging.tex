@@ -135,7 +135,7 @@ A prover may supply a separate certificate for each transition. Because the aggr
 \[
 \mathcal H^*[\sigma]=UC^*_\sigma.IR.h,\qquad \sigma=f_{\mathcal{SH}}(\mathsf{sid}).
 \]
-The verifier checks the network, partition, shard, configuration and root of each certificate under $\mathcal T$. One certificate suffices for leaves in the same shard. When several certificates contain the same seal, the verifier can check the quorum signatures once. It must still verify that each leaf belongs to the designated shard, including the succession of shards after any split (Sec.~\ref{sec:consolidation}).
+The verifier checks the network, partition, shard, configuration and root of each certificate under $\mathcal T$. One certificate suffices for leaves in the same shard. For a historical claim, the proof must also establish the connection to the authenticated history required by Sec.~\ref{sec:long-range}. When several certificates contain the same seal, the verifier can check the quorum signatures once. It must still verify that each leaf belongs to the designated shard, including the succession of shards after any split (Sec.~\ref{sec:consolidation}).
 
 Each inclusion proof binds the original $(\mathsf{sid},H(\txhash,\tau))$ to its certified root (Sec.~\ref{VerifyInclusionProof}). The verifier retains the original reference time and enforces $\tau<\tau_Q$ whenever $\tau_Q\ne\bot$. The prover may use a shared anchor only if the predicate can be evaluated independently of the original request-validation time. Replacing the inclusion proof must preserve all signed data, including any earlier transactions embedded in the token.
 
@@ -281,13 +281,15 @@ The bridge assumes binding hashes, unforgeable owner authorization, certified si
 
 \subsection{Certification and Receipt Proofs}\label{app:nb-primitives}
 
-To verify a certificate, the recipient identifies the epoch of its seal in the signed Unicity Trust Base history. Starting from the trusted genesis or a trusted checkpoint (Sec.~\ref{sec:evm-evidence}), the recipient verifies that a quorum of each epoch signed the next entry. Let $g$ be the genesis epoch and $T$ the last epoch in the contiguous history authenticated by the recipient or imported into the on-chain registry. The verifier determines $T$ from that history, so a claimant cannot choose an earlier endpoint. For epoch $e$ and root round $r$, the verifier requires
+To verify a certificate, the recipient identifies the epoch of its seal in the signed Unicity Trust Base history. A recipient without a current authenticated history must start from a sufficiently recent trusted checkpoint and verify the intervening handoffs (Sec.~\ref{sec:long-range}). Let $g$ be the genesis epoch and $T$ the last epoch in the contiguous history authenticated by the recipient or imported into the on-chain registry. The verifier determines $T$ from that history, so a claimant cannot choose an earlier endpoint. For epoch $e$ and root round $r$, the verifier requires
 \[
 g\le e\le T,\qquad r\ge r_e,\qquad e<T\ \Longrightarrow\ r<r_{e+1},
 \]
 where $r_e$ is the start round of epoch $e$. Valid signatures of distinct members must contribute at least $\lfloor 2W_e/3\rfloor+1$ of total weight $W_e$.
 
-The verifier knows the end round of an epoch only after it has authenticated the next entry. Until the registry imports that entry, safety depends on the retired quorum signing nothing after the switch. Before paying to submit a transaction, the payer checks that the destination registry has imported all epochs needed to verify the evidence. If an entry is missing, verification must wait. The verifier can authenticate an old deposit using its original signatures. The liability periods in Sec.~\ref{sec:gov-invariants} do not limit this historical check.
+The verifier learns the end round of an epoch from the next authenticated entry. Until the registry imports that entry, the bridge relies on the outgoing committee being unable to certify a conflicting state. Signatures from lagging Consensus validators alone cannot certify a claim if their combined weight falls below the outgoing quorum threshold. Before submitting a transaction, the payer checks that the destination registry has imported the entries needed to verify the evidence.
+
+For an old deposit, the verifier must establish that the block containing the receipt belongs to the authenticated EVM history. It can check the parent hashes from a later checkpoint to that block (Appendix~\ref{app:evm-proof-export}). For a token transfer, the verifier must authenticate the aggregation shard's state under the same historical verification rule (Sec.~\ref{sec:long-range}). Until it has the required evidence, the verifier cannot accept the claim. The liability periods in Sec.~\ref{sec:gov-invariants} do not limit this historical check.
 
 For each certificate, the verifier checks the network, partition and shard. It verifies the complete paths from the input record, technical record hash and shard configuration hash to the seal. The aggregation and EVM certificates may have different seals. For an EVM event let
 \[

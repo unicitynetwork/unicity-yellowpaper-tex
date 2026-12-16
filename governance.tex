@@ -138,7 +138,7 @@ A quorum of Consensus validators requires weight $k_e$. The paired EVM shard use
 
 The election contract selects the proposed members. The outgoing committee verifies the certified result and commits the handoff under the rules of Sec.~\ref{sec:bft-epoch-change}. The custody contract keeps the collateral reserved while the decision is pending. Neither a timeout nor a validator's local clock authorizes a change of committee.
 
-The outgoing committee signs the successor entry in the Unicity Trust Base only after the handoff is final. At the switch, the Consensus Layer and paired EVM assignments change together. Validators must cease signing for the retired assignment. Acknowledgement, retirement and recovery must be possible without any further signature from the retired committee.
+The outgoing committee signs the successor entry in the Unicity Trust Base only after the handoff is final. At the switch, the Consensus Layer and paired EVM assignments change together. Each logical validator must stop signing for the old assignment as soon as it verifies the switch. Some validators may still sign while unaware of the switch. Their signatures cannot certify a decision unless the total weight of all distinct signers of that decision reaches $k_e$. Acknowledgement, retirement and recovery require no new signature from the retired committee. Clients must check historical claims against the authenticated history as specified in Sec.~\ref{sec:long-range}.
 
 \chapter{Tokenomics}
 
