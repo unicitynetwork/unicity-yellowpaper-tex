@@ -31,18 +31,18 @@ Let $UC_-$ and $\mathsf{TE}_-$ be the certificate and technical record authorizi
 The timestamp is strictly increasing but can run ahead of real time at sub-second block cadence. The derived \texttt{prevRandao} is a deterministic, potentially biasable value, not a cryptographic randomness beacon. Applications requiring unpredictable randomness need a separately specified mechanism.
 
 \begin{ruledef*}{Certified Round Clock} \\
- Governance compares certified progress and certified reference time with the thresholds of Sec.~\ref{sec:gov-flows}. Neither block height nor a local clock advances these quantities.
+ The governance contracts determine whether a deadline has passed by comparing certified progress and certified reference time with the thresholds of Sec.~\ref{sec:gov-flows}. A change in block height or a validator's local clock cannot advance either quantity.
 \end{ruledef*}
 
-The vesting schedule of Chapter~\ref{ch:governance} uses the EVM timestamp explicitly. A client checks checkpoint freshness against elapsed time independently of EVM execution.
+The vesting contract in Chapter~\ref{ch:governance} uses the EVM timestamp to calculate how much of an allocation the recipient can claim. A client checking the freshness of a checkpoint uses the time elapsed since the checkpoint independently of EVM execution.
 
 \section{Validity}\label{sec:evm-validity}
 
-Let $W_e=\sum_{\nu\in\mathcal{V}_e}b_\nu$. Under PoA all $b_\nu=1$. In every mode the EVM uses exactly the same effective weights as the root assignment that authorizes its shard round. Its attestation threshold is $\lfloor W_e/2\rfloor+1$. The BFT Core consensus threshold is $\lfloor2W_e/3\rfloor+1$. Each distinct authorized signer contributes its weight once. Signature counts cannot substitute for weights in quorum formation, timeout handling or quorum-impossibility reasoning.
+Let $W_e=\sum_{\nu\in\mathcal{V}_e}b_\nu$. Under PoA all $b_\nu=1$. In every mode the EVM shard uses the effective weights of the root assignment that authorizes its round. The shard requires weight $\lfloor W_e/2\rfloor+1$ for an attestation. The BFT Core requires weight $\lfloor2W_e/3\rfloor+1$ for consensus. When forming a quorum, processing timeouts or deciding whether a quorum can still be reached, validators must count each authorized signer once at its assigned weight. Counting signatures alone can give an incorrect result when the weights differ.
 
 \begin{description}
- \item[Attested.] Each validator executes the full block, including the authenticated system input, before submitting an identical certification request. An honest majority of voting power suffices to establish the execution predicate, while the BFT Core separately orders the requests and selects one extension of the certified parent. With paired assignments and weights, the root's less-than-one-third Byzantine weight assumption implies this majority assumption. Correct execution software remains part of the implementation assumptions.
- \item[Proven.] A stateless execution witness or succinct proof establishes the same full protocol relation. It binds the network, partition, shard, execution version, parent block and state, authorizing root input and technical record, shard round and assignment, transactions, receipts and resulting block/state hashes. The proof checks privileged-input authentication and header derivation. Ordinary EVM execution of caller-chosen system data is insufficient. Root ordering and data availability remain necessary.
+ \item[Attested.] Each validator executes the full block, including the authenticated system input. The BFT Core checks that validators with a majority of the voting weight submitted matching certification requests. It orders the requests and selects one extension of the certified parent. Because the two assignments use the same validators and weights, the assumption that Byzantine validators hold less than one third of the root voting weight implies that honest validators hold a majority on the EVM shard. This argument assumes that the honest validators execute the block correctly.
+ \item[Proven.] A stateless execution witness or succinct proof establishes the same full protocol relation. It binds the network, partition, shard, execution version, parent block and state, authorizing root input and technical record, shard round and assignment, transactions, receipts and resulting block and state hashes. The verifier must check how the privileged input was authenticated and how the block header was derived. Merely executing the EVM with system data chosen by the caller would establish neither condition. The BFT Core must still order the requests, and the block data must remain available.
 \end{description}
 
 The configured proof mode is mandatory. A proven-mode request without its required witness is rejected, not treated as attested. The initial deployment uses attested execution; a proven mode requires a separately activated and reviewed proof relation.
@@ -81,7 +81,7 @@ UCT is the native currency used for EVM fees, bonded stake and rewards. Its supp
 \[
  \mathsf{Supply}(n)=S_0-\mathsf{Burn}(n).
 \]
-Here supply is the sum of native account balances and burn includes every enabled execution rule that actually destroys balance. The initial profile prohibits blob transactions and protocol issuance, and accounts for base-fee burn and any balance destruction permitted by the pinned EVM semantics. Sending value to an inaccessible account is not itself deletion of account balance. Staking rewards are transfers from an allocated pool. Penalties credit the reporter and treasury, and bridging holds funds in custody.
+The supply is the sum of all native account balances. The initial profile prohibits blob transactions and protocol issuance. The cumulative burn includes base fees and any other native balance destroyed under the configured EVM rules. A transfer to an inaccessible account leaves the transferred amount in the account's balance, so that amount remains part of the supply. The reward pool pays staking rewards from its allocation. The custody contract credits penalties to the reporter and the treasury, and bridge vaults hold deposits until redemption.
 
 WUCT is an EVM wrapped-native contract for composability. The Unicity Execution Layer representation is a separate token claim backed by native UCT held in a bridge vault. Neither representation increases native supply, and their backing must not be counted twice.
 

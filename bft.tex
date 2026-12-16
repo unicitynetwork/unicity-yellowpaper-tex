@@ -746,7 +746,7 @@ If 2nd number is missing then return everything till head. It is possible, that 
 
 The Unicity Trust Base is a chain of records, one per epoch, containing the BFT Core validator set configuration and forming a verifiable root of trust. This protocol allows nodes to obtain Trust Base entries for a specified epoch range.
 
-Each Trust Base entry corresponds to one epoch and contains validator identities, effective weights, quorum requirements, and cryptographic linkage to the previous epoch's entry through hashing and signatures. The chain structure enables verification: given an authentic base entry, subsequent entries can be verified by checking signatures and hash chains.
+Each Trust Base entry describes the validators, effective weights and quorum requirements for one epoch. Each entry after genesis includes the hash of its predecessor and signatures from the preceding epoch's validators. Starting with an authentic base entry, a verifier can check the hashes and signatures of each successive entry.
 
 Nodes request Trust Base entries by specifying an epoch range. The response includes all entries from the starting epoch up to (and including) the ending epoch, or up to the latest available entry if no ending epoch is specified.
 
@@ -1290,7 +1290,7 @@ Committing the payload happens across many rounds due to the pipe-lined nature o
 
 The output is commit\_state\_id from a Quorum Certificate which was formed by combining vote messages. QC is used to produce the Unicity Seal.
 
-\subsubsection{Pacemaker}
+\subsubsection{Pacemaker}\label{sec:pacemaker}
 
 Pacemaker is a module responsible for advancing rounds, thereby providing liveness. Pacemaker sees votes from other validators and processes local time-out event.
 
@@ -1303,7 +1303,7 @@ The wait must be reasonably small to not trigger TimeoutMsg messages from other 
 
 \subsubsection{Leader Election}
 
-The leader schedule is deterministic for the installed assignment and round. The schedule uses the effective weights $b_\nu$ of Sec.~\ref{sec:gov-trust-base}. Omission from a quorum certificate changes neither eligibility nor weight.
+For a given assignment and round, all validators determine the same leader using the effective weights $b_\nu$ of Sec.~\ref{sec:gov-trust-base}. If a quorum certificate omits a validator's signature, that validator retains its eligibility and assigned weight.
 
 \chapter{Dynamic System}
 
@@ -1542,7 +1542,7 @@ If there is a double assignment before leaving then the validator must continue 
 
 \subsection{BFT Core Membership}
 
-Figure~\ref{fi:gov-lifecycle} gives the joining and leaving conditions for a validator and its paired EVM node. A proposal announcing a new epoch is insufficient to start voting. The joining node verifies the signed trust-base history and the certified state it extends. The departing node remains responsible until the committed switch, after which it must cease signing for the retired assignment. State transfer may continue after that point.
+Figure~\ref{fi:gov-lifecycle} shows how a validator and its paired EVM node join and leave the committee. A joining node must verify the signed trust-base history, confirm that the new assignment has taken effect and synchronize with the certified state it will extend before it may vote. An announcement in a proposal does not establish that the committee has changed. A departing validator must continue to serve until the committed switch. It may still provide state to other nodes afterwards, but it must stop signing for the retired assignment.
 
 \section{Dynamic Data Structures}
 
@@ -1698,9 +1698,9 @@ The Unicity Trust Base Record is defined by Table~\ref{ta:t-drc}.
 	\end{center}
 \end{table}
 
-Fields 1, 2, 4 and 5 derive from the certified governance result (Sec.~\ref{sec:gov-trust-base}). In the member field, $\nu$ encodes the root identity and its verification key. The value $b_\nu$ is the effective voting weight. PoA assigns unit weights. Under PoS use the quantized weights of Appendix~\ref{app:gov-candidate}. The change-record hash commits to the associated election data.
+The BFT Core derives fields 1, 2, 4 and 5 from the certified governance result (Sec.~\ref{sec:gov-trust-base}). In the member field, $\nu$ encodes the root identity and its verification key. The value $b_\nu$ is the effective voting weight. Each member has unit weight under PoA. Under PoS, the BFT Core uses the quantized weights defined in Appendix~\ref{app:gov-candidate}. The change-record hash commits to the associated election data.
 
-The Unicity Trust Base is a chain of these records. The hash of each canonical body excludes its signature witnesses (Appendix~\ref{app:gov-trust-base}). Root quorum certificates and timeout certificates count each valid signer once at its assigned weight. Timeout amplification requires weight greater than the configured Byzantine weight bound. Shard attestations and quorum impossibility checks use the corresponding shard assignment.
+The Unicity Trust Base is a chain of these records. The verifier hashes the canonical body of each record without the signatures so that different valid sets of signatures produce the same record identifier (Appendix~\ref{app:gov-trust-base}). When verifying a root quorum certificate or timeout certificate, the verifier counts each valid signer once at its assigned weight. Timeout amplification (Sec.~\ref{sec:pacemaker}) requires weight greater than the configured Byzantine weight bound. This means that a validator may broadcast its own timeout in response to other validators' timeouts only when their combined weight exceeds that bound. To check a shard attestation or decide whether a shard quorum is still possible, the verifier uses the weights assigned to that shard.
 
 Unicity Seal is a record signed by the validator set of the respective epoch as defined in \ref{ch:m-rc}, with an additional requirement of using the required multi-party signature scheme.
 

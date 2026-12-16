@@ -1,6 +1,6 @@
 \chapter{Enshrined EVM Partition and Governance Records}\label{app:evm}
 
-The execution profile fixes the encodings, limits, addresses and execution rules. Consume deterministic CBOR structures (Appendix~\ref{app:encodings}) completely.
+The execution profile fixes the encodings, limits, addresses and execution rules. When decoding a deterministic CBOR structure (Appendix~\ref{app:encodings}), the verifier must consume the entire input and reject any trailing data.
 
 \section{Partition Configuration}\label{app:evm-config}
 
@@ -30,7 +30,7 @@ The chain ID is assigned and checked against existing network allocations; a tru
 
 The EVM-specific input is $(n,e,h',h,t,h_b)$ with $h_b$ a 32-byte string or null. The wire profile defines request-size fields from canonical serialized data, separately from Ethereum gas and transaction counts; their names must not be used to infer a different unit. Quiet/repeat requests carry no newly executed block. Every successful block includes the system operation even when the ordinary transaction count is zero.
 
-Attested verification enforces the record's extension and quiet-round constraints and requires weighted matching requests. Witness and succinct verification additionally establish the full relation of Sec.~\ref{sec:evm-validity}, including the root input commitment. The verification key and execution configuration hash are public bindings. Absence or failure of a required proof never falls back to attestation.
+In attested mode, the BFT Core checks that the record extends the certified state, satisfies the quiet-round rule and has matching requests from validators with sufficient voting weight. In proven mode, a witness or succinct proof must also establish the full relation of Sec.~\ref{sec:evm-validity}, including the commitment to the root input. The verifier checks the proof against the publicly specified verification key and execution configuration hash. If a required proof is missing or invalid, the BFT Core rejects the request even if enough validators have attested to it.
 
 \section{Round Parameter Derivation}\label{app:evm-round-params}
 
@@ -104,7 +104,7 @@ Certificate verification sums unique authorized signer weights, checks the epoch
 
 \section{Genesis State}\label{app:evm-genesis}
 
-The genesis commitment fixes the network, initial assignment, contract rules and allocation (Table~\ref{ta:evm-genesis}). The allocations sum to $S_0$ exactly, including the disclosed balances of accounts that can pay for initial transactions. Amounts are integers in the smallest native denomination.
+The genesis commitment fixes the network, initial assignment, contract rules and allocation (Table~\ref{ta:evm-genesis}). The allocations sum to $S_0$ exactly, including the disclosed balances of accounts that can pay for initial transactions. All amounts are integers expressed in the smallest native denomination.
 
 \begin{longtable}{p{3.4cm}p{5.7cm}p{4.0cm}}
 \caption{State and authority of governance contracts.}\label{ta:evm-genesis}\\
@@ -114,12 +114,12 @@ The genesis commitment fixes the network, initial assignment, contract rules and
 \endhead
 Seal registry & origin, clocks and record history & certified root decisions\\
 Validator registry & identities, election rule, changes and results & owner proofs, governance and certified boundaries\\
-Governor & signers, threshold and sequence & threshold authorization and delayed succession\\
+Governor & signers, threshold and sequence number & approval by the current threshold and a delay before replacing signers\\
 Election & eligibility and candidate snapshot & published selection rule\\
-Policy & economic terms and rate history & delayed, bounded revision\\
+Policy & economic terms and rate history & delayed revisions within prescribed bounds\\
 Stake custody & principal, exposures and credits & owner deposits, certified records and verified cases\\
 Evidence & offences, exclusions and holds & historical signatures and settlement\\
-Reward pool & funding, interval cursor and credits & authenticated assignments and rates\\
+Reward pool & funding, last settled interval and credits & authenticated assignments and rates\\
 Fee collector & treasury credit and reserve & fixed split of receipts\\
 Vesting & principal and releases & fixed schedule and payee\\
 Wrapper and vaults & backing and redeemed claims & corresponding redemption rules\\
@@ -127,24 +127,24 @@ Wrapper and vaults & backing and redeemed claims & corresponding redemption rule
 
 \section{Candidate Record}\label{app:gov-candidate}
 
-An open registry result has the logical form
+While an election result awaits a decision, the validator registry represents it by the tuple
 \[
  c=(\alpha,\beta,\sigma,e+1,j,h_e,h_\mathsf{cfg},h_\mathsf{snap},
       \mathsf{members},h_\mathsf{exp},h_\mathsf{changes}).
 \]
-Here $j$ identifies the attempt, $h_e$ the preceding trust-base body, and the remaining hashes commit to the rules, snapshot, exposures and bound changes. Order members by stable identity. Each record binds the identity, generation, node identifiers, distinct signing keys, raw and effective weights and operator payee. Verify the complete result against the registry commitment in the certified EVM state. An earlier result for the same epoch cannot replace the open one.
+Here $j$ identifies the election attempt and $h_e$ identifies the preceding trust-base body. The remaining hashes commit to the rules, snapshot, exposures and changes included in the result. The election contract orders the members by stable identity. For each member it records the identity, generation, node identifiers, distinct signing keys, raw and effective weights and operator payee. The BFT Core verifies the complete result against the registry commitment in the certified EVM state. This check prevents a submitter from substituting an earlier result for the same epoch.
 
 \paragraph*{Effective weight.}
-For a PoS committee of size $m$ let $X=\sum_\nu x_\nu$ and let $B>m$ bound the committed total. Reject empty committees, zero weights and totals outside $\uint{64}$. Use checked integer arithmetic and set
+For a PoS committee of size $m$ let $X=\sum_\nu x_\nu$ be the sum of its raw weights and let $B>m$ bound the sum of the effective weights. The election contract rejects empty committees, zero weights and totals outside $\uint{64}$. It checks the integer arithmetic for overflow and computes the divisor and effective weights as follows.
 \[
  s=\begin{cases}1& X\le B,\\
  \lceil X/(B-m)\rceil& X>B,\end{cases}
  \qquad b_\nu=\max(1,\lfloor x_\nu/s\rfloor).
 \]
-Thus $1\le b_\nu\le x_\nu$. For $X>B$, $\sum_\nu b_\nu\le X/s+m\le B$. Leader selection, both quorum calculations and reward distribution use the same $b_\nu$. The fault bound applies after this conversion. A restored assignment retains its original weights and payees.
+Thus $1\le b_\nu\le x_\nu$. For $X>B$, $\sum_\nu b_\nu\le X/s+m\le B$. The BFT Core uses the resulting weights for leader selection. The two quorum calculations and the distribution of rewards use the same $b_\nu$. The assumption on Byzantine voting weight must hold after this conversion. If the BFT Core restores an assignment, its original weights and payees continue to apply.
 
 \paragraph*{Continuity.}
-For predecessor $O$ and proposed successor $S$ let $U$ contain the common identities with unchanged node identifiers and signing keys. A payee change alone preserves membership in $U$. Write $d=|O|-|U|$, $a=|S|-|U|$ and $w_C(\nu)=b^C_\nu/W_C$ for each committee $C$, extending by zero outside $C$. Require
+For predecessor $O$ and proposed successor $S$ let $U$ contain the identities that occur in both committees with unchanged node identifiers and signing keys. Changing only the payee leaves a validator in $U$. Write $d=|O|-|U|$ for the number of departures and $a=|S|-|U|$ for the number of arrivals. Let $w_C(\nu)=b^C_\nu/W_C$ be a validator's share of the voting weight in committee $C$, with share zero for validators outside $C$. The proposed successor must satisfy
 \[
 \begin{aligned}
  N_\mathsf{min}\le |S|\le N_\mathsf{max},\quad
@@ -153,11 +153,11 @@ For predecessor $O$ and proposed successor $S$ let $U$ contain the common identi
  \sum_{\nu\in U}w_C(\nu)&>2/3\qquad (C\in\{O,S\}).
 \end{aligned}
 \]
-A key replacement counts as both a departure and an arrival. These limits constrain each transition. They do not establish honest behaviour or bound cumulative change over many epochs.
+Replacing a key counts as both a departure and an arrival because the old signing authority ceases and a new one begins. The limits restrict how much membership and voting weight can change at one boundary. They cannot establish that the members are honest or limit the cumulative change over many epochs.
 
 \section{Trust Base Record Derivation}\label{app:gov-trust-base}
 
-Verify the governance UC and registry proof against the expected network, shard, configuration, predecessor and attempt. Check canonical member order, unique bindings, admissible weights, thresholds, continuity and the legality of each bound change. The election result supplies the proposed members. The committed handoff determines the actual start round and state summary (Table~\ref{ta:gov-derive}).
+The BFT Core verifies the governance UC and registry proof against the expected network, shard, configuration, predecessor and election attempt. It checks that members appear in canonical order, that each binding is unique and that the weights, thresholds and committee changes meet the continuity and eligibility rules. It also checks that each proposed governance change is permitted. The election result identifies the proposed members, while the committed handoff determines the actual start round and state summary (Table~\ref{ta:gov-derive}).
 
 \begin{longtable}{p{3.6cm}p{9.6cm}}
 \caption{Candidate and handoff to trust-base body.}\label{ta:gov-derive}\\
@@ -174,21 +174,29 @@ Change-record hash & commitment to the result and handoff\\
 Predecessor hash & canonical body identity of the current trust base\\
 \end{longtable}
 
-Every successor entry requires a predecessor quorum authenticating the same body before the switch. The signature domain binds the network, protocol version, predecessor and transition attempt. Signature subsets do not change the body hash. Keep the signed history compact by committing to the checkpoint and election data. The full state, exposure history and proof witnesses remain separate. An authenticated checkpoint and verified subsequent history suffice to identify the installed authority (Sec.~\ref{sec:evm-evidence}).
+Before the switch, a quorum of the incumbent committee must sign the same body of the successor entry. The signature domain binds the network, protocol version, predecessor and transition attempt. The hash of the body excludes the signatures so that different valid subsets of signers identify the same entry.
+
+The signed history contains commitments to the checkpoint and election data. Clients can therefore identify the current authority from an authenticated checkpoint and the verified entries that follow it without downloading the full state, exposure history or separate proof witnesses with each entry (Sec.~\ref{sec:evm-evidence}).
 
 \section{Evidence}\label{app:gov-evidence}
 
-Evidence must execute against authenticated historical assignments. Verify the network, signing domain, epoch, key and exposure. A reservation that never took effect creates no signing liability. Keep the keys and exposures available through the last associated deadline and settlement, independently of any cache for ordinary certificate admission.
+The evidence contract checks the network, signing domain, epoch, key and exposure against the authenticated assignment in effect at the time of the alleged offence. Reserving a lot for an assignment that never took effect does not make the owner liable for votes under that assignment. The historical keys and exposures must remain available until all related deadlines have passed and all cases have been settled, even if the keys have been removed from the cache used for ordinary certificate verification.
 
 \paragraph*{Equivocation.}
-Verify two distinct canonical root vote statements signed by the same key for the same voting epoch and round. The authenticated voting round, including for a vote that commits nothing, determines the offence. A vote may refer to a different commit round. Identify the offence by deployment, kind, key, voting epoch and voting round. Reordering the pair, changing the signature encoding or supplying a third vote creates no new case.
+To establish equivocation, the evidence contract verifies two distinct canonical root vote statements signed by the same key for the same voting epoch and round. It uses the authenticated round in which the validator voted. A vote can refer to an earlier commit round or make no commitment at all.
 
-For an ordinary vote at round $r$ require $p\le p(e,r)+\Delta_\mathsf{ev}$. For a vote beyond the last ordinary round of a closing assignment, the deadline is open until certified closure and then inclusive through $p_\mathsf{close}+\Delta_\mathsf{end}$. The first authenticated closure fixes its progress and time.
+The contract identifies the offence by deployment, kind, key, voting epoch and voting round. It therefore treats a reordered pair, a different signature encoding or a third conflicting vote for the same round as evidence of the same offence.
+
+For an ordinary vote at round $r$, the evidence contract accepts the report only if $p\le p(e,r)+\Delta_\mathsf{ev}$. For a vote after the assignment's last ordinary round, the reporting period remains open until the contract receives certified evidence that the assignment has closed. The contract records progress and certified time when it first verifies the closure. The contract then accepts reports through $p_\mathsf{close}+\Delta_\mathsf{end}$, including the endpoint.
 
 \paragraph*{Seal outside the term.}
-Verify consecutive installed epochs and the closure binding the predecessor's terminal root $R$ to this successor. Once the successor is known, the first authenticated opening of that closure fixes a report anchor $(p_0,t_0)$. Require a seal of the predecessor epoch with commit round at least the successor start and root different from $R$. Verify a predecessor quorum on that seal, including the charged key. The offence identifier binds the deployment, kind, epoch, signed statement digest and key, independently of the reporter and quorum subset. A repeated commitment to $R$ alone cannot establish when it was signed. This evidentiary limit grants no permission to sign after retirement.
+The evidence contract first verifies that the two installed epochs are consecutive and that the closure record links the predecessor's terminal root $R$ to this successor. Once the successor is known, the first authenticated disclosure of the committed closure data establishes the progress and certified time $(p_0,t_0)$ from which the reporting periods are measured.
 
-Admit the report while $p\le p_0+\Delta_\mathsf{end}$ \emph{or} $t\le t_0+T_\mathsf{report}$. Both windows must expire before release. For every closed exposure use the later of its last ordinary progress and closure progress as the progress anchor. Apply its captured holds and evidence windows from that anchor and its certified time floor from closure. At the report anchor apply the same holds, windows and time floor again, taking the later deadline in each dimension. Take maxima over all obligations as in Sec.~\ref{sec:gov-invariants}.
+To establish the offence, the reporter must supply a seal for the predecessor epoch with a commit round at or after the successor's first round and a root different from $R$. The contract checks that a quorum of the predecessor signed the seal and that the accused validator's key is among the signers. The offence identifier binds the deployment, kind, epoch, signed statement digest and key. Changing the reporter or the subset of quorum signatures cannot create a second case. A repeated commitment to $R$ alone cannot establish when it was signed. Validators must still stop signing for the retired assignment when the switch takes effect.
+
+The contract accepts a report while $p\le p_0+\Delta_\mathsf{end}$ \emph{or} $t\le t_0+T_\mathsf{report}$. Consequently, the custody contract must wait for both reporting periods to expire before releasing the collateral.
+
+For each closed exposure, the custody contract compares the progress recorded at the last ordinary round of the assignment with the progress recorded at certified closure. It uses the larger value as the starting point for the holding and evidence periods. It measures the minimum waiting time in certified seconds from closure. The contract repeats these calculations from the start of the reporting periods defined above, using the terms recorded for that exposure. For each deadline it keeps the later result, then takes the maximum over all obligations as in Sec.~\ref{sec:gov-invariants}.
 
 \section{Execution Proof Export}\label{app:evm-proof-export}
 
@@ -200,7 +208,7 @@ An alternative for permanent storage commitments, such as a lock digest, is a fr
 
 \section{Parameters}\label{app:gov-params}
 
-A network specifies its election cadence in ordinary progress and certified time. Illustrative mainnet targets are one to two weeks per epoch and about ten seconds per EVM block. A test network can use twenty minutes and one second respectively. These are scheduling targets. They give no upper bound on the time to the next handoff.
+Each network specifies how often elections take place in terms of ordinary progress and certified time. For example, mainnet targets epochs of one to two weeks and an EVM block about every ten seconds. A test network can target twenty-minute epochs and one-second blocks. These targets do not guarantee that the next handoff will take place by a particular time.
 
 \begin{longtable}{p{3.1cm}p{5.7cm}p{4.3cm}}
 \caption{Governance parameters.}\label{ta:gov-params}\\
@@ -210,14 +218,14 @@ A network specifies its election cadence in ordinary progress and certified time
 \endhead
 $D_p,D_t$ & governance delays in progress and certified seconds & both must elapse\\
 $N_\mathsf{min},N_\mathsf{max}$ & committee size limits & positive, target in range\\
-$M,D_\mathsf{max}$ & binding turnover and weight distance limits & per transition\\
+$M,D_\mathsf{max}$ & limits on membership changes and changes in voting shares & per transition\\
 $b_\mathsf{min},u,B$ & minimum self-bond, bond unit and effective weight bound & positive, $B>N_\mathsf{max}$\\
-$\rho,G$ & reward per interval and grid length & $\rho\ge0$, $G>0$\\
+$\rho,G$ & reward rate and interval length in progress units & $\rho\ge0$, $G>0$\\
 $\lambda,\phi,\eta$ & treasury, penalty and bounty fractions & each in $[0,1]$\\
-$\Delta_\mathsf{ev},\Delta_\mathsf{end}$ & ordinary and closing evidence windows & inclusive in progress\\
+$\Delta_\mathsf{ev},\Delta_\mathsf{end}$ & evidence periods for ordinary votes and votes during closure & reports accepted through the last progress unit\\
 $\Delta_\mathsf{ret}$ & retirement hold in progress & exceeds both windows\\
 $T_\mathsf{report}$ & time to report a seal outside the term & certified seconds\\
 $T_\mathsf{ret}$ & retirement floor in certified seconds & includes reporting and settlement margins\\
 \end{longtable}
 
-The limits in Table~\ref{ta:gov-params} apply at activation. Each progress hold strictly exceeds the corresponding evidence window. Each certified time floor covers $T_\mathsf{report}$ plus a positive settlement margin. Recheck both constraints at each policy revision. The client checkpoint freshness limit is a separate elapsed-time bound. Review it whenever pacing, turnover or liability protection changes.
+At activation, the governance contracts enforce the limits in Table~\ref{ta:gov-params}. The holding period measured in progress units must strictly exceed the corresponding evidence period. Each minimum waiting time in certified seconds must cover $T_\mathsf{report}$ plus a positive margin for settlement. The policy contract rechecks both conditions at each policy revision. Clients use a separate limit on elapsed time to decide whether a checkpoint is sufficiently recent. Changes to the rate of progress, committee turnover or collateral protection require a review of that limit.

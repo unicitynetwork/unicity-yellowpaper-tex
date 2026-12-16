@@ -52,7 +52,7 @@ The state mask $x$ MUST be sampled with at least 128 bits of min-entropy.
 
 \subsection{Token Structure}\label{sec:token-structure}
 
-A \emph{token}\index{token!structure} carries its certified transaction history. A recipient verifies this history under the trust base and the issuance policy of the token type. A bridged asset also requires evidence of backing (Sec.~\ref{sec:bridged-assets}). Write the token as a sequence
+A \emph{token}\index{token!structure} includes its certified transaction history. The recipient checks this history against the trust base and the issuance policy for the token type. For a bridged asset, the recipient also verifies that a corresponding deposit backs the token (Sec.~\ref{sec:bridged-assets}). Write the token as a sequence
 \[
 \mathcal{L} = (T_0^\mathsf{cert}, T_1^\mathsf{cert}, \ldots, T_n^\mathsf{cert})
 \]
@@ -73,7 +73,7 @@ D_\mathsf{mint} = (\alpha, \predi', \mathsf{salt}, \mathsf{ty}, \mathsf{reason},
 	\begin{itemize}
 		\item $\alpha \in \mathbb{A}$ -- network identifier, binding the token to a specific Unicity network instance
 		\item $\predi'$ -- spending predicate of the first owner
-		\item $\mathsf{salt} \in \{0,1\}^{256}$ -- token identifier salt, which MUST be unique across all minters on $\alpha$ (e.g.\ uniform random sampling or a secret-key PRF on a non-repeating counter). If value is committed before minting, $\mathsf{id}$ MUST remain unpredictable until genesis certification. For bridged assets the disclosure and inclusion assumptions of Sec.~\ref{sec:bridged-assets} apply instead.
+		\item $\mathsf{salt} \in \{0,1\}^{256}$ -- token identifier salt, which MUST be unique across all minters on $\alpha$. A minter can sample the salt uniformly at random or apply a secret-key PRF to a non-repeating counter. If the minter commits value before minting, $\mathsf{id}$ MUST remain unpredictable until genesis certification. For bridged assets, the point at which the identifier becomes public depends on the bridge. The disclosure and inclusion assumptions of Sec.~\ref{sec:bridged-assets} apply instead.
 		\item $\mathsf{ty}$ -- token type, classifying the token category, defining its mandatory validation rules
 		\item $\mathsf{reason}$ -- mint reason; content depends on the token type. Justifies minting this token, e.g., by proving minting authority
 		\item $\auxd'$ -- auxiliary payload (application-specific; e.g. asset value for fungible tokens)
@@ -89,7 +89,7 @@ The \emph{token identifier}\index{token!identifier} is derived as
 \]
 This ensures that two tokens minted on different networks cannot induce colliding state identifiers.
 
-$\mathsf{MINT\_SUFFIX}$\index{MINT\_SUFFIX} is a fixed domain separator constant. The minting key pair $(\mathsf{sk}_\mathsf{mint}, \mathsf{pk}_\mathsf{mint})$ is publicly derived from $\mathsf{id}$ (Appendix~\ref{app:el-constants}). It provides a uniform request interface with the Unicity Service.
+$\mathsf{MINT\_SUFFIX}$\index{MINT\_SUFFIX} is a fixed domain separator. Anyone can derive the minting key pair $(\mathsf{sk}_\mathsf{mint}, \mathsf{pk}_\mathsf{mint})$ from $\mathsf{id}$ (Appendix~\ref{app:el-constants}). This derivation allows minters to use the same request format when submitting a mint to the Unicity Service.
 
 \paragraph{Certifying a mint transaction} $T_0$:
 \begin{enumerate}
@@ -101,7 +101,7 @@ $\mathsf{MINT\_SUFFIX}$\index{MINT\_SUFFIX} is a fixed domain separator constant
 	\item $\pi_0 \gets \unisrv(Q)$
 \end{enumerate}
 
-\paragraph{Verifying a certified mint transaction.} Verify $(T_0, \tau_0, \pi_0)$ against trust base $\mathcal{T}$ using the mint keys derived for this identifier.
+\paragraph{Verifying a certified mint transaction.} The recipient verifies $(T_0, \tau_0, \pi_0)$ against the trust base $\mathcal{T}$ using the mint keys derived from the token identifier.
 \begin{enumerate}
 	\item require $T_0.D_\mathsf{mint}.\alpha = \pi_0.UC.C^\mathsf{r}.\alpha = \mathcal{T}.\alpha$
 	\item derive $\mathsf{id} \gets H(T_0.D_\mathsf{mint}.\mathsf{salt}, T_0.D_\mathsf{mint}.\alpha)$;\; require $T_0.\sthash = H(\mathsf{id}, \mathsf{MINT\_SUFFIX})$
@@ -494,7 +494,7 @@ The token type identifier $\mathsf{ty}$ in the mint transaction classifies the t
 \index{token!splitting}
 Splitting allows a fungible token to be divided into multiple new tokens while preserving the amount of every enclosed asset independently.  The protocol uses one \emph{Radix Sparse Merkle Sum Tree}\index{Radix Sparse Merkle Sum Tree} (RSMST) per asset identifier.  An RSMST reuses the radix sparse Merkle tree structure with sums committed next to every child hash, so verification of any output proves that its amount is included in a committed allocation whose total equals the source amount.
 
-In the split encoding below, the mint reason contains the certified burned source token. The enshrined bridge uses the same conservation rule with a signed commitment to the parent spend and separately supplied ancestry (Sec.~\ref{app:nb-lineage}).
+In the split encoding below, the mint reason includes the certified history of the source token up to and including its burn. The enshrined bridge applies the same conservation rule. In that case the holder signs a commitment to the parent's spend and supplies the earlier transactions separately (Sec.~\ref{app:nb-lineage}).
 
 \subsubsection{Split Protocol}
 
@@ -565,19 +565,19 @@ A bridged token represents a claim on an asset held by a settlement contract, th
 
 \subsection{External Bridge-In}\label{sec:bridge-in}
 
-For a vault on an external chain $\chi$, the depositor chooses a salt and first-owner predicate $\predi'_0$. The vault locks $v$ units against
+For a vault on an external chain $\chi$, the depositor chooses a salt and first-owner predicate $\predi'_0$. When the vault locks $v$ units of the asset, it records a commitment to the token identifier and the hash of the first owner's predicate, computed as follows.
 \[
 \mathsf{id}=H(\mathsf{salt},\alpha),\qquad h_\mathsf{rcpt}=H(\mathsf{CBOR}(\predi'_0)).
 \]
-The mint reason identifies the chain, vault, asset and resulting lock event, including its amount and nonce. The mint key is public (Appendix~\ref{app:el-constants}). Each recipient therefore checks that the final lock binds exactly the genesis identifier, owner and value (Sec.~\ref{app:bridging-backing}). Acceptance depends on the external chain's finality rule and the authenticity of the evidence for that event.
+The mint reason identifies the chain, vault, asset and resulting lock event, including the amount and nonce. Because the mint key is public (Appendix~\ref{app:el-constants}), a signature under that key alone cannot prove that the asset was deposited. Each recipient authenticates the event, verifies finality under the external chain's rules and checks that the identifier, first owner and value in the mint agree exactly with the lock (Sec.~\ref{app:bridging-backing}).
 
-A single genesis state per identifier prevents a second mint against the same lock (Sec.~\ref{sec:request-validation}). The lock discloses the identifier before certification. A conflicting request could prevent certification of the intended mint, but cannot change the owner or amount accepted under the lock.
+The Unicity Service can certify only one genesis state per identifier, which prevents a second mint against the same lock (Sec.~\ref{sec:request-validation}). Since the lock discloses the identifier before certification, another party could submit a conflicting request and prevent certification of the intended mint. Such a request cannot change the owner or amount a recipient will accept under the lock.
 
 \subsection{External Bridge-Out}\label{sec:bridge-setting}
 
-The external vault verifies a succinct validity proof for a batch of burns. The proof covers token histories, owner authorizations, value conservation, backing and the transition of an authenticated set of paid burns. The vault checks the public release instructions and the referenced lock digests against its own state. Proof verification has constant cost in the length of the histories. Settlement work grows with the number of releases and lock references.
+The external vault verifies a succinct validity proof for a batch of burns. The prover must establish that the token histories are valid, the owners authorized the spends, each split conserved value and the deposits back the amounts claimed. The proof also establishes that none of the burns has already been paid and that the updated set of paid burns includes the batch. The vault checks the public release instructions and the referenced lock digests against its own records. The cost of verifying the proof is independent of the length of the token histories. The cost of settling the batch grows with the number of releases and lock references.
 
-The vault fixes the verification key and a configuration hash $h_\mathsf{cfg}$ binding the chain, vault, asset, token type and interpretation of the return reason. An authorized set of trust-base hashes determines which Unicity certificates can establish a burn. Safety depends on the correctness of that authorization (Sec.~\ref{app:bridging-settlement}).
+The vault uses a fixed verification key and a configuration hash $h_\mathsf{cfg}$ that commits to the chain, vault, asset, token type and interpretation of the return reason. It accepts a Unicity certificate as evidence of a burn only under a trust base whose hash has been authorized. The authority that maintains this set must therefore verify the authenticity of each trust base it admits (Sec.~\ref{app:bridging-settlement}).
 
 \subsection{Return Authorization}\label{sec:bridge-return-reason}
 
@@ -585,32 +585,32 @@ The holder encodes the return reason $\mathcal{R}$ as $b_\mathcal{R}$ and burns 
 
 \subsection{Replay Prevention}\label{sec:bridge-replay}
 
-The \emph{nullifier} $\eta$ identifies the certified spend in its deployment. The vault stores the root $A$ of the sparse Merkle set of settled nullifiers. Each insertion requires a proof of absence against the preceding root. Anyone can reconstruct the set from published releases.
+The \emph{nullifier} $\eta$ is an identifier derived from the certified burn and the bridge configuration. The vault stores the root $A$ of the sparse Merkle set of nullifiers for burns it has already settled. Before adding a nullifier, the prover must establish that it is absent from the set represented by the preceding root. Anyone can reconstruct the set from the releases published by the vault.
 
 \subsection{Validity Statement}\label{sec:bridge-statement}
 
 For a nonempty batch the proof establishes the following properties.
 \begin{description}
-\item[Certification.] Each transition is authenticated under the stated trust base $\mathcal T$. Histories may share certified roots while retaining their original reference times (Sec.~\ref{app:bridging-anchor}).
-\item[Value and backing.] The verified ancestry of each part leads to one lock. Each split conserves the parent's value (Sec.~\ref{sec:split-verification}).
-\item[Destination.] The terminal burn fixes the release leaf, including its recipient, gross amount and fee terms.
-\item[Replay.] Successive absence checks and insertions transform $A_\mathsf{old}$ into $A_\mathsf{new}$ in release order.
+\item[Certification.] The prover authenticates each transition under the stated trust base $\mathcal T$. Several histories can use the same certified root if the prover preserves the original reference times and satisfies the conditions in Sec.~\ref{app:bridging-anchor}.
+\item[Value and backing.] The prover traces each returned part through its certified history to a single lock and verifies that each split conserved the parent's value (Sec.~\ref{sec:split-verification}).
+\item[Destination.] The holder specifies the recipient, gross amount and fee terms in the final burn. The record of these payment instructions and the nullifier is called a \emph{release leaf}.
+\item[Replay.] For each release in order, the prover establishes that the nullifier is absent and then inserts it. These operations change the root from $A_\mathsf{old}$ to $A_\mathsf{new}$.
 \end{description}
-The vault requires the stated domain, configuration and authorized $H(\mathcal T)$, verifies the commitments to the releases and recorded locks, and requires $A_\mathsf{old}=A$. It advances $A$ and settles the leaves atomically.
+The vault checks that the proof uses the expected domain and configuration and that the trust-base hash $H(\mathcal T)$ is authorized. It verifies the commitments to the releases and recorded locks and requires $A_\mathsf{old}=A$. The vault then updates $A$ and settles all releases in one atomic operation.
 
 \subsection{Security}\label{sec:bridge-security}
 
-Under proof soundness, certified single spending and correct custody, a prover cannot redirect a release or increase the amount. An earlier settlement invalidates a second proof against the old root and precludes another insertion of the same nullifier against the new root. A replacement prover needs the burn history and available authentication data. A replacement vault has a distinct configuration and cannot discharge the old vault's liabilities (Sec.~\ref{app:bridging-upgrades}).
+Assuming proof soundness, certified single spending and correct custody, a prover cannot redirect a release or increase the amount. Once the vault settles a burn, it rejects any proof against the old root. A prover cannot demonstrate that the same nullifier is absent under the new root. Another prover can take over if it has the burn history and authentication data. A replacement vault, however, has a distinct configuration. Holders must redeem outstanding claims through the original vault (Sec.~\ref{app:bridging-upgrades}).
 
 \subsection{Enshrined Settlement Chain}\label{sec:bridge-enshrined}
 
 For the enshrined EVM (Chapter~\ref{ch:evm}), the same BFT Core certifies two distinct kinds of evidence. A certificate for the executed EVM block authenticates the receipt root used to prove a deposit. Aggregation certificates authenticate the mint and subsequent spends. These certificates can belong to different rounds and epochs.
 
-The depositor commits to a secret and an owner. The deposit index and secret determine the token identifier within the deployment. The signed mint reason includes the opening and the certified receipt proof. A split child binds the parent's certified split burn and carries its allocation proof with its ancestry.
+The depositor specifies the first owner and supplies a commitment to a secret. The deposit index and secret determine the token identifier within the deployment. The depositor reveals the secret in the signed mint reason and includes the certified receipt proof so that the recipient can verify the deposit. When the holder splits a token, the mint reason for each child commits to the parent's certified split burn. The holder supplies the child's allocation proof together with the history of the parent.
 
-The return burn fixes the recipient, amount and earliest payment segment. The vault verifies the lineage in one transaction or checks a certified result obtained over several transactions. It checks for prior payment in sealed segments and recent buffers. Both routes use the same redemption identifier and atomic payout rule. The work depends on the lineage and the number of intervening segments (Sec.~\ref{app:nb-history}).
+The holder specifies the recipient, amount and earliest payment segment in the return burn. The vault groups consecutive payments into segments and seals each segment when it is full. To check a return, the vault verifies the token's history from the deposit through the final burn in one transaction or authenticates the result of the same checks performed over several transactions. It then checks the sealed segments and its recent payment records for a prior payment. In either case it derives the same redemption identifier and records the payment atomically with the transfer. Verification costs depend on the length of the history and the number of intervening segments (Sec.~\ref{app:nb-history}).
 
-A vault holds either native UCT or one ERC-20 asset. Anyone may issue a token using an admitted template and activate its own ERC-20 bridge. WUCT is one example of a wrapped asset. Wrapping and bridging create claims on custody without increasing native supply (Sec.~\ref{app:nb-custody}).
+A vault holds either native UCT or one ERC-20 asset. Anyone may issue a token using an admitted template and activate an ERC-20 bridge for that token. WUCT is one example of a wrapped asset. A wrapped or bridged token represents a claim on funds already held in custody, so issuing it does not increase the native supply (Sec.~\ref{app:nb-custody}).
 
 \section{Private Transactions}\label{sec:private-transactions}
 
