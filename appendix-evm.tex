@@ -28,9 +28,17 @@ The chain ID is assigned and checked against existing network allocations; a tru
 
 \section{Certification Request}\label{app:evm-cr}
 
-The EVM-specific input is $(n,e,h',h,t,h_b)$ with $h_b$ a 32-byte string or null. The wire profile defines request-size fields from canonical serialized data, separately from Ethereum gas and transaction counts; their names must not be used to infer a different unit. Quiet/repeat requests carry no newly executed block. Every successful block includes the system operation even when the ordinary transaction count is zero.
+For the EVM shard, the signed request of Sec.~\ref{certification-request} contains the input record $(n,e,h',h,t,h_b)$ and two size fields. Here $\ell_B$ counts the bytes of the canonically encoded execution payload, excluding the accompanying authentication proofs. The reserved field $\ell_S$ is zero. A validator computes these fields from the proposed block before signing. Root validators group requests by the input record and both size fields within the same network, partition, shard and authorization. They count a validator at most once.
 
-In attested mode, the BFT Core checks that the record extends the certified state, satisfies the quiet-round rule and has matching requests from validators with sufficient voting weight. In proven mode, a witness or succinct proof must also establish the full relation of Sec.~\ref{sec:evm-validity}, including the commitment to the root input. The verifier checks the proof against the publicly specified verification key and execution configuration hash. If a required proof is missing or invalid, the BFT Core rejects the request even if enough validators have attested to it.
+For a new block, root validators check that $n$ and $e$ agree with the authorizing technical record, that $h'$ matches the certified parent state and that $t=C^\mathsf{r}_-.t_r$. They require a 32-byte block hash and a new state root. The first block follows the genesis rule below. A repeat certificate preserves the previous record in full. If the assignment requires a proof of execution, the verifier checks the execution proof specified in Sec.~\ref{sec:evm-validity} against the configured verification key and execution rules.
+
+\subsection{Authorization of the First Block}
+
+The node independently authenticates the genesis block at height zero, including the initial allocation, execution configuration and seal registry (Appendix~\ref{app:evm-genesis}). It recomputes the genesis state root and header hash. The initial shard certificate authenticates the starting assignment and technical record. Its previous state, resulting state and block hash are absent. A verifier must preserve those absent fields when checking the certificate.
+
+Before proposing or signing the first block, a validator must establish that the initial response is still current. It obtains confirmations from a root quorum bound to a fresh unpredictable challenge and the same initial response. It verifies each reported quorum certificate and requires a proof of the initial shard record in a committed root state at or beyond the highest round of those certificates. The validator must continue to check for subsequent decisions up to the point of signing. If it has evidence of ordinary certification, it must recover from that history. Neither a timeout nor the loss of local state permits a return to the initial assignment.
+
+The first block extends the authenticated genesis header and executes on the genesis state. Its input record preserves $h'=\bot$ from the initial certificate and supplies the actual resulting state root and block hash. Thus even a state root equal to the genesis state root cannot be mistaken for an initial certificate.
 
 \section{Round Parameter Derivation}\label{app:evm-round-params}
 
@@ -41,8 +49,8 @@ In attested mode, the BFT Core checks that the record extends the certified stat
 \textbf{Field} & \textbf{Derivation} & \textbf{Meaning}\\ \hline
 \endhead
 timestamp & $\max(C^\mathsf{r}_-.t_r,t_{b-1}+1)$ & monotone EVM counter\\
-prevRandao & $H(\mathsf{DOM}_\rho,r,n)$ & not secure randomness\\
-parentBeacon\-BlockRoot & $H(\mathsf{DOM}_\beta,r,n)$ & derived field\\
+prevRandao & $H(\mathsf{DOM}_\rho,n_r,n)$ & not secure randomness\\
+parentBeacon\-BlockRoot & $H(\mathsf{DOM}_\beta,n_r,n)$ & derived field\\
 fee recipient & configured fee collector & protocol credits\\
 withdrawals & empty & no external balance issuance\\
 extraData & $H(\mathsf{CBOR}(\mathsf{rootInput}))$ & 32-byte input commitment\\
@@ -50,21 +58,23 @@ gas limit, base fee & versioned execution rules & builder cannot override\\
 leader & $\mathsf{TE}_-.\nu_\ell$ & shard leader, not root leader\\
 \end{longtable}
 
-Here $r=C^\mathsf{r}_-.r$ and $n$ is the authorized shard round. The domain strings are ASCII \texttt{UNICITY\_EVM\_RANDAO} and \texttt{UNICITY\_EVM\_BEACON}; hashing uses deterministic CBOR in the stated order. This is a versioned change from any adapter using different prefixes or concatenation. The deployment must not mix derivations within an assignment.
+Here $n_r=C^\mathsf{r}_-.n_r$ is the root round number in the authorizing seal and $n$ is the authorized shard round. For \texttt{prevRandao} and \texttt{parentBeaconBlockRoot}, the verifier hashes the deterministic CBOR encoding of the indicated triple with SHA-256. The respective domain strings are \texttt{UNICITY\_EVM\_RANDAO} and \texttt{UNICITY\_EVM\_BEACON}.
 
 \section{Seal Transaction}\label{app:evm-seal-tx}
 
-The initial execution profile uses a protocol call before ordinary transactions. The canonical input is
+We group the fields of the canonical input to the system operation as follows.
 \[
- \mathsf{rootInput}=(v,\alpha,\beta,\sigma,n,e,h_\mathsf{parent},O_-,\mathsf{TE}_-,D),
+ \mathsf{rootInput}=(v,\alpha,\beta,\sigma,n,e_-,e,h_\mathsf{parent},O_-,\mathsf{TE}_-,D).
 \]
-where $D$ is the ordered sequence of missing committed trust-base bodies and handoff acknowledgements. $O_-$ contains the authorizing seal's signed statement and certified shard input/configuration commitments, excluding all signatures and transport proofs. The profile fixes every constituent field and its encoding. A supplied UC authenticates this statement, its tree paths and technical record; transition proofs authenticate $D$. Such proofs are external witnesses and are not re-hashed into the canonical input.
+Here $v$ identifies the execution rules, $e_-$ is the epoch of the certified input record, $e$ is the epoch authorized by $\mathsf{TE}_-$ and $h_\mathsf{parent}$ is the parent block hash. The two epochs may differ at a handoff. The component $D$ binds the ordered transitions, the update to the trust base and the sequence of committed root records that the EVM must import. The validator checks the authorizing certificate, both tree paths, the technical record and the configuration as in Sec.~\ref{sec:evm-certification}. It derives $O_-$ from the authenticated statement, excluding signatures and proof paths.
 
-The header's \texttt{extraData} commits the input. The block's required companion data carries the input and witnesses, and is retained and served for import, synchronization and proof export. A block missing this data cannot be certified merely because its Ethereum payload executes. The execution-client interface and block transport must explicitly support it; stock Engine API V3 payload attributes alone do not.
+The validator checks the configured registry address and code, the assignment, the last imported round and epoch, the progress and time counters, and the last acknowledged change against the parent state root. It uses either the verified parent state or account and storage proofs against that root. It also checks the previous block's system gas accounting. A response about the registry at a different block cannot establish these facts.
 
-The adapter verifies root authentication against the committed certification/transition state. Execution receives the verified canonical input, checks its header commitment and all parent/round bindings, and invokes only $a_\mathsf{sr}$ as $a_\mathsf{sys}$ with value zero. The call has no EOA signature or nonce, cannot enter through the transaction pool, cannot be repeated by an ordinary transaction, and cannot mint value. A forged ordinary sender is rejected. Historical import and replay apply the same rules and obtain the same state root.
+Starting with the last record processed by the registry, the validator checks the sequence of subsequent records through the authorizing origin. It checks each link, the number of records and the final commitment against the authenticated root history. It recomputes the commitments in $D$ from these records, including the required trust-base bodies and handoff acknowledgements. In an ordinary handoff the BFT Core waits for the EVM to acknowledge the preceding assignment before preparing another. If the number of missing transitions exceeds the limit $q_\mathsf{trans}$, the node must recover the intervening state before signing. It cannot truncate the sequence to fit the limit.
 
-System work consumes a separate deterministic budget $g_\mathsf{sys}$, reserved from the configured block work capacity, without debiting a fee payer. Ordinary transactions remain bounded by $g_\mathsf{max}-g_\mathsf{sys}$ and pay normal fees. The profile fixes gas-used/receipt accounting and fee-target derivation consistently with this separation. System failure or excess work invalidates the whole block, rather than silently skipping the call. Authentication-witness sizes and verification work have separate bounded admission costs.
+The execution node checks the input commitment in \texttt{extraData} and performs the operation as $a_\mathsf{sys}$ at $a_\mathsf{sr}$ with zero value. The operation cannot issue currency. No private key controls $a_\mathsf{sys}$. An ordinary transaction cannot invoke the operation with that authority. The node applies the same checks during replay, using the canonical input and proofs supplied with the block.
+
+The system operation may consume at most $g_\mathsf{sys}$ of the block budget without charging a fee payer. Ordinary transactions pay the configured fees and may consume at most $g_\mathsf{max}-g_\mathsf{sys}$. The execution rules specify how to account for system gas when computing receipts and the next base fee. Exceeding the system budget invalidates the block. The validator separately enforces the limits on proof size and verification work.
 
 \begin{longtable}{p{3.8cm}p{9.4cm}}
 \caption{Seal registry state.}\label{ta:evm-seal-state}\\
@@ -79,11 +89,7 @@ progress & ordinary root progress and certified time\\
 trust-base history & recent bodies plus all bodies required for outstanding liabilities\\
 \end{longtable}
 
-A duplicate input cannot advance cursors twice. A repeat UC does not create a second reward claim for an already imported interval. The source is the certificate authorizing the proposed shard round, not the newest message locally observed. Alternative valid signature subsets for that statement yield identical state.
-
-A normal handoff waits for the previous EVM acknowledgement before preparing another, bounding live transition backlog. A restored node replays canonical inputs in order or installs an authenticated checkpoint. If missing history exceeds input limits, it catches up before voting; it may not drop transitions or manufacture authority from local configuration. Ordinary contract calls cannot advance these cursors.
-
-Genesis includes the initial committed assignment, origin and empty cursors under a pinned genesis commitment. Genesis authentication is an explicit rule, not a fabricated quorum signature. The first ordinary block follows the same system-operation format.
+The registry counts each imported interval once. Repeating a certificate cannot create a second reward claim for an interval already accounted for. Ordinary contract calls cannot change the registry's record of which intervals it has processed.
 
 \section{Built-in Functions}\label{app:evm-builtins}
 
@@ -198,13 +204,29 @@ The contract accepts a report while $p\le p_0+\Delta_\mathsf{end}$ \emph{or} $t\
 
 For each closed exposure, the custody contract compares the progress recorded at the last ordinary round of the assignment with the progress recorded at certified closure. It uses the larger value as the starting point for the holding and evidence periods. It measures the minimum waiting time in certified seconds from closure. The contract repeats these calculations from the start of the reporting periods defined above, using the terms recorded for that exposure. For each deadline it keeps the later result, then takes the maximum over all obligations as in Sec.~\ref{sec:gov-invariants}.
 
+\section{EVM Checkpoint Verification}\label{app:evm-checkpoint}
+
+The state field of each successor UTB entry contains one 32-byte hash. To compute it, the verifier uses the following three groups of fields, in order, from the committed handoff and its resulting state.
+
+\begin{enumerate}
+ \item The first group contains the domain and version of the checkpoint format, the network identifier, the hash of the predecessor entry body and the numbers of the outgoing and incoming epochs.
+ \item The second group contains the round in which the BFT Core ordered the handoff, the activation round, the hash of the committed change record and the Unicity Tree root at the handoff.
+ \item The third group contains the EVM partition and shard identifiers, the hash of the shard configuration at the handoff and the four fields $(n,h_b,h,t)$ of the last certified block's input record. Here $t$ is the certified reference time. The verifier obtains the EVM height and block timestamp from the header.
+\end{enumerate}
+
+The verifier computes SHA-256 over the deterministic CBOR encoding of the fields as a single sequence. Signatures, proof paths and snapshot data are excluded. The same block can occur at two successive handoffs if the EVM has made no progress. The two commitments still identify different handoffs. An uncommitted attempt produces no checkpoint.
+
+\begin{ruledef*}{Checkpoint Verification} \\
+ The verifier must establish that an outgoing quorum committed the handoff and that, after finality, an outgoing quorum endorsed the exact successor entry (Appendix~\ref{app:gov-trust-base}). It must verify the control record identifying the selected block and the EVM shard record under the same committed Unicity Tree root. The reconstructed checkpoint hash must equal the signed state field.
+\end{ruledef*}
+
+The verifier checks the shard and Unicity Tree paths, the input record and the hashes of the technical record and configuration at the boundary. It separately verifies the selected block's original authorization and certification. The configuration at the boundary may differ from the one under which the block was executed. Finally, it checks that the hash of the encoded header equals $h_b$ and that the state root in the header equals $h$. These checks authenticate the reference state before the node imports any snapshot.
+
 \section{Execution Proof Export}\label{app:evm-proof-export}
 
-Nodes persist the certified block/UC association and canonical root inputs atomically with their finality cursor, retaining recovery data across crashes. An archival proof service retains headers, receipts, transactions, certificate witnesses and required historical state proofs, indexed by full chain context. Pruning ordinary execution state must not silently destroy promised proof availability; nodes publish retention limits and archive responsibilities. Proof export returns a typed unavailable result rather than an incomplete proof.
+A node records each finalized block hash with its network, partition, shard, certification response and canonical system input. It must retain enough information to recover that association if it restarts. An archive provider states which periods it covers and retains the corresponding headers, transactions, receipts, certificates, authentication proofs and historical state needed to provide the advertised proofs. If evidence is missing, the provider must report which proof it cannot supply.
 
-A bundle includes its version, chain context, subject block/header, UC, authentication path to a trusted checkpoint, and the requested receipt/transaction or account/storage path. For an old block outside live certificate admission, the initial historical path is an Ethereum parent-header chain from a recently authenticated EVM head to that block. Hash linkage, heights and chain configuration are checked. This costs linear headers in the distance and is explicitly not a constant-size historical proof. A future accumulator can compress that path.
-
-An alternative for permanent storage commitments, such as a lock digest, is a fresh proof of that value under a recent certified EVM state. The token's immutable identity does not include the refreshed witness. Offline verification requires no network query once the recipient has the bundle and a sufficiently recent trusted checkpoint. Checkpoint distribution/freshness is external client trust initialization, not an oracle called during contract execution.
+For offline verification the recipient needs the chain configuration, the header and resulting certificate, the evidence connecting them to a trusted checkpoint and the requested receipt, transaction or state proof. To establish the ancestry of an old block, the recipient can follow the parent hashes from a recently authenticated header to that block as in Sec.~\ref{sec:evm-start}. This requires one header per intervening height. A fresh proof of a permanent commitment under a recent certified state can avoid that cost when the claim depends only on the continued presence of the commitment.
 
 \section{Parameters}\label{app:gov-params}
 

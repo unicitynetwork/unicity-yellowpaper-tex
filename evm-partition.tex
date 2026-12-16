@@ -2,33 +2,44 @@
 
 \section{Overview}
 
-An \emph{enshrined EVM partition}\index{enshrined EVM partition}\index{partition!enshrined EVM} is a partition of standard type $\mathsf{st}=8$ (Sec.~\ref{sec:standard-partition-types}) whose shard state is an account-based execution environment compatible with the Ethereum Virtual Machine. Its state is certified by the BFT Core through the certification interface used by other partitions. The initial deployment has one governance EVM shard. Each BFT Core operator runs a paired execution node. Aggregator partitions, with their own shards and consistency proofs, continue independently alongside it.
+An \emph{enshrined EVM partition}\index{enshrined EVM partition}\index{partition!enshrined EVM} is a partition of standard type $\mathsf{st}=8$ (Sec.~\ref{sec:standard-partition-types}) whose shard state consists of accounts and contracts compatible with the Ethereum Virtual Machine (EVM). The initial deployment has one such shard. Its contracts implement governance and Proof of Stake, and its accounts hold the native currency UCT. Users continue to transfer Unicity tokens directly to one another on the Execution Layer. Aggregator shards collect commitments to token state transitions and obtain certificates from the BFT Core independently of EVM block production.
 
-The Consensus Layer orders and certifies state commitments. The EVM executes governance, including the Proof of Stake contracts, and holds the native currency UCT. The Unicity Execution Layer continues to execute token transactions peer-to-peer. The EVM is an enshrined service of this architecture; it does not turn each Unicity layer into an Ethereum consensus/execution pair.
+The partition is \emph{enshrined}\index{enshrined} because the BFT Core assignment determines who validates its blocks and with what weight. In addition, each block must import the certified root information that authorized its execution. This gives contracts access to decisions of the BFT Core without requiring them to trust a relay.
 
-The partition is \emph{enshrined}\index{enshrined} because its voting weights and assignment derive from the BFT Core configuration, and its execution rules require an authenticated root-origin input (Sec.~\ref{sec:evm-seal-feed}). This is an internal protocol channel, with no independently trusted bridge operator.
+\section{Participants}\label{sec:evm-participants}
+
+Each validator in the BFT Core assignment performs two duties with separate signing keys. As a root validator it participates in consensus. As a validator of the EVM partition it checks the execution of blocks with the help of its own execution node.
+
+\begin{description}
+ \item[Root validators] maintain the committed consensus state, including the assignments and the last certification response for each shard. They check the signed certification requests from the shard validators, order the results that qualify for certification and sign the root decisions from which nodes derive Unicity Certificates.
+ \item[EVM validators] keep the latest verified certification response, the certified block history needed to extend it and a record of the requests they have signed. The designated leader proposes a block to its peers. Each validator checks the proposal independently before sending its own certification request to the BFT Core.
+ \item[Execution nodes] maintain the EVM state, including contract code and storage, and the blocks and receipts needed to verify that state. They exchange pending transactions, construct proposed blocks for their validators and execute proposals received from peers. An execution node has no separate vote. Its validator determines which block is final from the decision of the BFT Core.
+ \item[Followers] verify certificates and execute blocks without signing certification requests. Anyone may run a follower. A node offering a remote procedure call (RPC) interface may accept signed transactions from users for propagation to execution nodes and answer queries about blocks, receipts and account state. A client that needs proof of a result must check the corresponding certificate and proof even if it obtained both from the same node.
+ \item[Archive providers] retain historical blocks, certificates and the data needed to verify them. They or other peers may supply a new node with a snapshot of the state at a certified block. The recipient checks the snapshot against the certified state root (Sec.~\ref{sec:evm-start}).
+ \item[Native bridge participants] use certified EVM events or account state to verify actions of bridge contracts. In the other direction, the contracts verify evidence from the token's history, including the relevant aggregator certificates (Sec.~\ref{sec:bridge-enshrined}). Holders retain their secrets and the evidence needed to exercise their claims. Any participant can relay public proofs.
+\end{description}
 
 \section{Rounds and Blocks}\label{sec:evm-rounds}
 
-Root round $n_r$, shard round $n$, and EVM block height $b$ are different counters. A shard round produces at most one block, and root rounds can advance several times while that block is built and verified. The leader is the one named in the technical record authorizing the shard round; root leader rotation does not change an in-flight shard leader.
+The root round $n_r$, shard round $n$ and EVM block height $b$ count different events. Several root rounds can pass while the shard validators verify one block. The technical record that authorizes a shard round identifies its leader (Sec.~\ref{technical-record}). A change of root leader during that round leaves the shard leader unchanged.
 
-A block $\mathcal{B}=(\mathsf{hdr},\langle\mathsf{tx}_1,\ldots,\mathsf{tx}_m\rangle)$ has Ethereum header hash $h_b=\mathsf{Keccak256}(\mathsf{RLP}(\mathsf{hdr}))$. Its header authenticates the parent block, execution state, transactions and receipts. Ethereum trie and header hashing are distinct from the Unicity hash $H$. The type-specific shard input record is
+A block $\mathcal{B}=(\mathsf{hdr},\langle\mathsf{tx}_1,\ldots,\mathsf{tx}_m\rangle)$ has Ethereum header hash $h_b=\mathsf{Keccak256}(\mathsf{RLP}(\mathsf{hdr}))$. The header commits to the parent block, resulting state, transactions and receipts. Ethereum header and trie hashes use Keccak-256. The Unicity protocol uses $H$ for its own commitments. The EVM shard input record is
 \[
  \mathcal{IR}=(n,e,h',h,t,h_b),\qquad h_b\in\hashtype\opt,
 \]
-where $h',h$ are the previous and resulting execution state roots, and $t$ is the reference time of the authorizing certificate.
+where $e$ is the shard epoch, $h'$ and $h$ are the previous and resulting execution state roots, and $t$ is the reference time of the authorizing certificate.
 
 \begin{ruledef*}{Quiet Round} \\
- $\mathcal{IR}.h=\mathcal{IR}.h' \iff \mathcal{IR}.h_b=\bot$.
+ For an ordinary shard input record, $\mathcal{IR}.h=\mathcal{IR}.h' \iff \mathcal{IR}.h_b=\bot$.
 \end{ruledef*}
 
-A successful governance-shard round produces a block even with no user transactions: its mandatory system input advances protocol state. A timeout or rejected proposal may produce a repeat certificate without executing a block. Such a certificate must not be represented as a newly executed empty block. Certification, retries and crash recovery never authorize two committed blocks for one shard round.
+Even if the leader receives no user transactions, the mandatory system operation changes the state of a successfully executed block. A quiet round produces no block. After a timeout or a rejected proposal, the BFT Core may instead issue a new certificate for the previous input record. In that case the validator uses the new technical record for the next attempt and keeps the same certified parent. A repeated certificate cannot increase the block height, even if the repeated record contains a block hash.
 
 \section{Round Parameters}\label{sec:evm-round-params}
 
-Let $UC_-$ and $\mathsf{TE}_-$ be the certificate and technical record authorizing the next shard round, and $C^\mathsf{r}_-$ its seal. Deterministic parameters are the shard round and assignment from $\mathsf{TE}_-$, timestamp $\max(C^\mathsf{r}_-.t_r,t_{b-1}+1)$, the domain-separated fields of Appendix~\ref{app:evm-round-params}, the configured fee collector, and an empty protocol withdrawal list. Every validator checks these values. Gas-limit and base-fee rules are fixed by the versioned execution configuration and checked independently of builder preferences.
+Let $(UC_-,\mathsf{TE}_-)$ be the certification response authorizing the shard round and $C^\mathsf{r}_-$ its seal. The validator takes the round, assignment and leader from $\mathsf{TE}_-$. For a block at height $b$ with parent timestamp $t_{b-1}$, the required timestamp is $\max(C^\mathsf{r}_-.t_r,t_{b-1}+1)$. Every validator checks this timestamp, the derived header fields of Appendix~\ref{app:evm-round-params}, the configured fee collector and the empty withdrawal list. The execution configuration determines the gas limit and base fee.
 
-The timestamp is strictly increasing but can run ahead of real time at sub-second block cadence. The derived \texttt{prevRandao} is a deterministic, potentially biasable value, not a cryptographic randomness beacon. Applications requiring unpredictable randomness need a separately specified mechanism.
+The timestamp increases strictly and can advance faster than real time when the block interval is less than a second. A participant who can influence the round in which a proposal succeeds may influence the derived value of \texttt{prevRandao}. Applications requiring unpredictable randomness need a separate source.
 
 \begin{ruledef*}{Certified Round Clock} \\
  The governance contracts determine whether a deadline has passed by comparing certified progress and certified reference time with the thresholds of Sec.~\ref{sec:gov-flows}. A change in block height or a validator's local clock cannot advance either quantity.
@@ -38,42 +49,143 @@ The vesting contract in Chapter~\ref{ch:governance} uses the EVM timestamp to ca
 
 \section{Validity}\label{sec:evm-validity}
 
-Let $W_e=\sum_{\nu\in\mathcal{V}_e}b_\nu$. Under PoA all $b_\nu=1$. In every mode the EVM shard uses the effective weights of the root assignment that authorizes its round. The shard requires weight $\lfloor W_e/2\rfloor+1$ for an attestation. The BFT Core requires weight $\lfloor2W_e/3\rfloor+1$ for consensus. When forming a quorum, processing timeouts or deciding whether a quorum can still be reached, validators must count each authorized signer once at its assigned weight. Counting signatures alone can give an incorrect result when the weights differ.
+Let $W_e=\sum_{\nu\in\mathcal{V}_e}b_\nu$ be the total voting weight of the assignment in force. Under Proof of Authority each $b_\nu=1$. The EVM shard requires weight $\lfloor W_e/2\rfloor+1$ for an attestation. The BFT Core requires weight $\lfloor2W_e/3\rfloor+1$ for consensus. In each case validators count each authorized signer once at its assigned weight. They apply the same weights when processing timeouts or determining whether a quorum is still possible.
 
-\begin{description}
- \item[Attested.] Each validator executes the full block, including the authenticated system input. The BFT Core checks that validators with a majority of the voting weight submitted matching certification requests. It orders the requests and selects one extension of the certified parent. Because the two assignments use the same validators and weights, the assumption that Byzantine validators hold less than one third of the root voting weight implies that honest validators hold a majority on the EVM shard. This argument assumes that the honest validators execute the block correctly.
- \item[Proven.] A stateless execution witness or succinct proof establishes the same full protocol relation. It binds the network, partition, shard, execution version, parent block and state, authorizing root input and technical record, shard round and assignment, transactions, receipts and resulting block and state hashes. The verifier must check how the privileged input was authenticated and how the block header was derived. Merely executing the EVM with system data chosen by the caller would establish neither condition. The BFT Core must still order the requests, and the block data must remain available.
-\end{description}
+In \emph{attested} execution, the BFT Core accepts evidence of execution from a majority of the shard's voting weight in the form of matching signed requests. Assume that Byzantine validators hold less than one third of the assigned weight and that honest validators verify execution correctly. Every such majority then contains an honest validator, so an invalid execution cannot obtain an attestation. Two majorities need not intersect in an honest validator. The BFT Core must still select a single extension of the certified parent by consensus.
 
-The configured proof mode is mandatory. A proven-mode request without its required witness is rejected, not treated as attested. The initial deployment uses attested execution; a proven mode requires a separately activated and reviewed proof relation.
+In \emph{proven} execution, the verifier also checks a stateless execution witness or a succinct proof of the same execution. The proof must bind the network, partition, shard, execution version, certified parent block and state, authorizing root input and technical record, round and assignment, transactions, receipts and resulting block and state hashes. The verifier must check how the system input was authenticated and how the block header was derived. A proof of execution on arbitrary input would allow the proposer to choose the root decisions that contracts observe.
+
+The initial assignment uses attested execution. If the configuration requires a proof, the BFT Core must reject a request with a missing or invalid proof regardless of its support. In either mode, nodes need the block data to reproduce the certified state.
 
 \section{Seal Feed}\label{sec:evm-seal-feed}
 
-The \emph{seal feed}\index{seal feed} imports a canonical \emph{root origin} $O_-$ derived from the committed certification statement authorizing the shard round. It identifies the network, root round and epoch, reference time, Unicity Tree root, certified shard input and technical-record commitment. It also imports the committed configuration transitions needed to interpret that origin. Appendix~\ref{app:evm-seal-tx} defines the execution boundary.
+The \emph{seal feed}\index{seal feed} is the mechanism by which EVM contracts learn the certified root round, reference time and assignment. For each proposal, the validator derives the \emph{root origin} $O_-$ from $UC_-$. It identifies the network, root round and epoch, reference time, Unicity Tree root and commitments to the shard input, technical record and configuration. The validator uses the certificate that authorized this proposal even if it has since received a later seal.
 
-Certificates and their signature sets are authentication witnesses. Different valid signature subsets or transport encodings for the same committed statement MUST produce the same $O_-$ and execution result. Signer subsets are not stored as canonical participation data. A certificate proving a different statement is not an interchangeable witness.
+The validator reads the seal registry in the certified parent state to determine which committed changes the EVM has already applied. It verifies the sequence of changes from that state through $O_-$ and supplies the missing records in order (Appendix~\ref{app:evm-seal-tx}). Several root rounds may pass between imports. The validator must reject a proposal that omits an intervening change, applies a change twice or includes a decision made after the authorizing seal.
 
 \begin{ruledef*}{Seal Transaction} \\
- Before any user transaction, the execution environment performs exactly one protocol system operation with the canonical root input. Its origin, destination, data and position are fixed by protocol. Missing, forged, stale or inconsistent input, or failure of the operation, invalidates the block.
+ Before any user transaction, the execution node must perform exactly one system operation with the authenticated root input. The protocol fixes its origin, destination, data and position. If the input is missing, forged, stale or inconsistent with the parent, or if the operation fails, the block is invalid.
 \end{ruledef*}
 
-The name \emph{seal transaction} includes this protocol operation; it does not mean an ordinary signed zero-price Ethereum transaction. The execution client must implement its privileged origin and fee exemption, deterministic resource limit, and identical replay semantics. The block commits the canonical input; associated authentication witnesses are retained for verification and synchronization. No private key confers the right to originate this operation.
+This operation is called the \emph{seal transaction}. Only the execution protocol can initiate it. The block header commits to the canonical input, and the resulting state root commits to the effects of the operation. Validators use the signatures and tree paths to verify the input and retain them separately for replay. Thus two valid sets of signatures on the same statement give the same input and have the same effect on execution.
 
-The seal registry records the last imported root round, root epoch, reference time, tree root and certified EVM state, together with authenticated assignment and transition records. An epoch acknowledgement is imported before user transactions in the first EVM block executing under that acknowledged assignment. This can lag root activation and does not claim simultaneity of the clocks.
+The seal registry records the imported root round, epoch, reference time, tree root and certified EVM state, together with the assignment and transition records. The first block under a new assignment imports the corresponding acknowledgement before any user transaction. The BFT Core may already have activated that assignment by the time the EVM records it.
 
 \begin{ruledef*}{Seal Feed} \\
- Contracts and builtins obtain protocol authority only from authenticated state written by the system operation. Execution never reads a node-local trust base, clock, file or network response. Permissionless certificate verification cannot advance the privileged root clock or activate a validator set.
+ Contracts and built-in functions must determine protocol authority from the authenticated registry state. A node's local trust base, clock or response from a peer cannot affect execution. A user who submits a valid certificate for verification cannot thereby advance the certified clock or activate an assignment.
 \end{ruledef*}
 
-The feed may skip root rounds but may not silently skip configuration transitions or double-count an imported interval. Bounded catch-up and epoch acknowledgements are specified in Appendix~\ref{app:evm-seal-tx}. A lagging EVM does not block certification of unrelated aggregator shards.
+\section{Block Proposal and Certification}\label{sec:evm-certification}
+
+For each block $\mathcal B$, a validator checks both the response $(UC_-,\mathsf{TE}_-)$ that authorizes its execution from the response $(UC_+,\mathsf{TE}_+)$ that certifies the result. The validator derives the system input to $\mathcal B$ from $UC_-$. Since $UC_+$ commits to the resulting header hash, the validator stores $UC_+$ alongside the block, outside the data from which it computes that hash. The technical record $\mathsf{TE}_+$ authorizes the next attempt to extend the certified state.
+
+\begin{ruledef*}{Certification Response} \\
+ For each response the verifier must check the network, partition and shard, both tree paths and the seal against the root authority for the issuing round (Sec.~\ref{VerifyUnicityCert}). It must verify $h_t=H(\mathsf{TE})$ and $h_c=H(\mathcal{CD}[\beta,\sigma])$ against the supplied technical record and the applicable shard configuration. It must check the next round, assignment and leader against the committed decisions of the BFT Core.
+\end{ruledef*}
+
+A certificate may attest to a block executed under an earlier assignment. The verifier checks the block under the rules in force when it was proposed. The assignment for the next proposal cannot retroactively authorize that block.
+
+\begin{enumerate}
+ \item The leader checks the authorizing response and identifies the last certified block and its state. Its execution node builds a candidate on that parent, using the seal transaction followed by the selected user transactions. The leader signs the proposal and sends the block, its authorization and the data needed to check the system input to the other shard validators.
+ \item Each validator, including the leader, checks the leader's signature and identity, the authorization and the exact parent hash, height and state root. It derives the round parameters and system input independently. Its execution node must successfully execute the entire proposal on that parent and reproduce the header, including the state, transaction and receipt roots. A validator waiting for data or for execution to finish must withhold its signature.
+ \item The validator constructs the input record and signs a certification request (Appendix~\ref{app:evm-cr}). Root validators verify each sender's assignment and signature, check that the record extends the certified state in the authorized round, and count the weight supporting the same result. Once the shard threshold is met, the BFT Core can commit the result by consensus and return the certification response to the shard.
+ \item Each receiving node verifies the response and compares the certified input record with the result of execution. Only when they agree may it adopt the block as its finalized EVM state and use it as the parent of another block.
+\end{enumerate}
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+ \node[state] (a) at (0,0) {parent};
+ \node[state] (b) at (5.4,1.35) {executed};
+ \node[state] (c) at (5.4,-1.35) {certified};
+ \node[state] (d) at (10.8,0) {adopted};
+ \path[->] (a) edge node[above,sloped] {verify execution} (b)
+               edge node[below,sloped] {verify $UC_+$} (c)
+           (b) edge node[above,sloped] {match $UC_+$} (d)
+           (c) edge node[below,sloped] {verify execution} (d);
+\end{tikzpicture}
+\caption{A node can verify execution and certification in either order. It adopts the new block only when both checks establish the same extension of its certified parent.}\label{fi:evm-adoption}
+\end{figure}
+
+\begin{ruledef*}{Certified Parent} \\
+ A node must never replace a certified block with another block at the same height, even if both have the same state root (Fig.~\ref{fi:evm-adoption}). If the certificate arrives first, the node must obtain the block identified by its hash and verify it before extending it. If the block arrives first, successful execution alone cannot establish finality.
+\end{ruledef*}
+
+The header hash binds the parent hash as well as the execution roots. Starting with a verified parent, the checks above therefore bind each extension to one history, assuming collision resistance and the safety of root consensus. A node that receives the same result twice retains one copy of the decision. If two verified certificates imply conflicting finalized histories, the node must stop and report the conflict.
 
 \section{Validator Set}\label{sec:evm-validators}
 
 \begin{ruledef*}{Enshrined Validator Set} \\
- Each EVM shard round names one root assignment and uses its validator identities and effective weights. A new root assignment becomes the EVM assignment at the committed shard handoff, before its first new proposal is authorized.
+ Each EVM shard round uses the identities and effective weights of one root assignment. A change of assignment takes effect at the committed shard handoff, before the first proposal under the new assignment.
 \end{ruledef*}
 
-The root epoch handoff drains or cancels outstanding governance-shard work and records its last certified block (Sec.~\ref{sec:gov-trust-base}). There is no interval in which a removed set can authorize a new governance block. A canceled proposal is never revived under the new assignment. The shard resumes from the certified parent under the leader selected by the new technical record. Other aggregator assignments change only through their own configuration records.
+At the handoff the BFT Core completes or cancels outstanding work on the governance shard and records its last certified block (Secs.~\ref{sec:gov-trust-base} and~\ref{sec:bft-epoch-change}). The new leader extends that block under the new technical record. Validators must neither resume a cancelled proposal nor sign for the retired assignment. Aggregator shards change their assignments through their own configuration records and can continue to obtain certificates while the EVM catches up.
+
+\section{Joining and Catching Up}\label{sec:evm-start}
+
+A new node can replay the history from genesis or start with a snapshot at a certified block (Fig.~\ref{fi:evm-join}). Both paths require an authenticated history of the authorities that issued the certificates. A node that has fallen behind can resume from its last verified state if it can still establish that history.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+ \node[state] (a) at (0,0) {joining};
+ \node[state] (b) at (5.4,0) {history verified};
+ \node[state] (c) at (11,0) {state verified};
+ \path[->] (a) edge node[above] {check trust base} (b)
+           (b) edge[bend left=27] node[above] {verify snapshot} (c)
+               edge[bend right=27] node[below] {replay from genesis} (c);
+\end{tikzpicture}
+\caption{A joining node first verifies the history of the signing authorities. It then verifies the state from which it will follow the chain.}\label{fi:evm-join}
+\end{figure}
+
+\subsection{Establishing trust}
+
+The operator authenticates the network, protocol configuration and genesis independently of the peer supplying the state. At launch, the operator verifies the initial assignment as described in Appendix~\ref{app:evm-cr}. To join an established network or return after a long absence, the operator also obtains independent confirmation of a recent epoch and the hash of the corresponding Unicity Trust Base (UTB) entry. The hash covers the body of the entry and excludes the signatures. This requirement is called \emph{weak subjectivity}\index{weak subjectivity}. If retired signing keys are compromised, an attacker could present a different history to a node that knows only the old keys. As long as the hash function remains secure, a node that retains the confirmed hash can detect changes to the history through that epoch even if a future quantum computer can forge the old signatures. This protection does not extend to later entries.
+
+The node compares the time elapsed since the confirmed epoch began with the maximum age allowed by its policy (Appendix~\ref{app:gov-params}). Downloading an old entry today does not make it recent. If the reference has expired, is dated in the future or conflicts with another authenticated reference for the same epoch, the node must resolve the discrepancy before proceeding.
+
+Starting with the confirmed entry, the node checks that each successor names the same network, advances the epoch by one and includes the hash of its predecessor. It verifies that a quorum by weight of the preceding committee signed that successor. It verifies the evidence of activation before using the successor's keys for a particular round. When it needs earlier entries for historical certificates, it verifies their hash links back from the confirmed entry. The state commitment in each successor entry allows clients to check this history without downloading snapshots (Appendix~\ref{app:evm-checkpoint}).
+
+\subsection{Selecting and verifying the starting state}
+
+An \emph{EVM checkpoint}\index{EVM checkpoint} identifies the last certified EVM block at a committed handoff and its execution state root. To use it, the node verifies the evidence relating the block to the signed entry as specified in Appendix~\ref{app:evm-checkpoint}. Alternatively, the node may choose a more recent certified block within an epoch without waiting for another handoff. In both cases it must verify the block's authorization, resulting certificate and header under the applicable historical assignments.
+
+To establish that a later block descends from a particular checkpoint, the node checks consecutive heights and parent hashes from the later header back to the hash of the block identified by the checkpoint. Missing headers leave that ancestry unverified. Even a complete chain of headers proves only how the blocks are linked. To check the execution of the intervening blocks, the node must replay them.
+
+A \emph{snapshot} supplies the accounts, storage and code for the selected block. The node reconstructs the storage and account tries, checks each referenced code hash and compares the resulting state root with both the header and the certified input record. It checks the block body and receipts against the header and verifies the linked ancestor headers, seal registry and system accounting needed for subsequent execution. It installs the state, block and certification response together only after all checks succeed. An interrupted or invalid import leaves the last verified state intact.
+
+\subsection{Following the chain and signing}
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[every node/.style={font=\footnotesize}]
+ \node[state] (c) at (0,0) {catching up};
+ \node[state] (f) at (5.4,0) {following};
+ \node[state] (s) at (10.8,0) {signing};
+ \path[->] (c) edge[bend left=27] node[above] {verify latest block} (f)
+           (f) edge[bend left=27] node[below] {gap in history} (c)
+               edge[bend left=27] node[above] {verify authority and state} (s)
+           (s) edge[bend left=27] node[below] {lose eligibility or state} (f);
+\end{tikzpicture}
+\caption{A node catches up without signing. A validator that falls behind stops signing before it resumes synchronization.}\label{fi:evm-catch-up}
+\end{figure}
+
+The node processes subsequent blocks and certification responses from peers in the order of the certified history (Fig.~\ref{fi:evm-catch-up}). For each block it performs the same checks as a validator receiving a live proposal (Sec.~\ref{sec:evm-certification}). It also verifies any intervening changes of authority and repeat certificates. To check that it has caught up, the node obtains independent confirmation of the latest certified block within the freshness limit. It compares both the block hash and the state root at that height. A height advertised by a peer cannot establish that the node has caught up. If the chain has stalled, validators can resume from the latest verified justification for a proposal. Requiring a new quorum certificate before any validator could vote would prevent the chain from restarting.
+
+A validator may vote after starting from a checkpoint. Before each signature, it must verify its authority, the state required for that duty and its own signing history.
+
+\begin{enumerate}
+ \item The active assignment binds the validator's identity, public key and weight to that duty for the round in question. Election alone does not establish that the assignment has taken effect.
+ \item For a shard request, the validator and its execution node agree on the exact certified parent and its state. The validator has verified the current authorization and the proposed extension. While its execution node is restoring state, the validator cannot attest to execution.
+ \item For a root vote, the validator has verified the complete root state needed to check the proposal. This includes the last response for every shard, even those that have been idle, the control and leader records, and the complete sequence of committed records. The validator checks the ancestry of proposals, quorum and timeout certificates, and the roots it obtains by replaying subsequent decisions. It must also account for pending registry changes, acknowledgements and obligations to retain evidence. Proofs of individual records cannot establish that a provider supplied all of them. If the checkpoint evidence cannot establish completeness, the validator must recover the missing records or replay from an earlier verified state.
+ \item The validator has exclusive use of the signing key. It may start with an empty voting history only if it can establish that the key has never been enabled for voting. Otherwise it must prevent any previous instance from signing and recover the latest record of its votes, timeouts, locks and reservations to sign, together with the branches on which those decisions depend. It must preserve decisions made after the checkpoint even if they do not appear in the committed history.
+\end{enumerate}
+
+\begin{ruledef*}{Signing after Recovery} \\
+ Before releasing a signature, a validator must record its decision durably so that it cannot sign a conflicting decision after a restart. It may retransmit the same certification request. It must never sign different results for the same shard authorization. If it cannot establish its signing history or any other condition for its duty, it must abstain until it can verify all the conditions again.
+\end{ruledef*}
+
+A validator may have sent a vote only to a leader who never published it. Even if the snapshot reproduces every committed state root, using it to replace the validator's own signing records could allow that validator to vote twice. Other validators may continue whenever they have the required weight.
 
 \section{Native Currency}\label{sec:evm-native-currency}
 
@@ -97,8 +209,8 @@ Only enabled builtins are callable. Their existence in this specification does n
 
 \section{Execution Evidence and Historical Trust}\label{sec:evm-evidence}
 
-A UC for block $B$ is produced after $B$ is executed. It is stored alongside $B$ as a certificate record, indexed by network, partition, shard and block hash. It cannot be included in the contents determining its own block hash. The next block's root input and the external UC record have different purposes.
+To prove an EVM event, the sender supplies the block header and its resulting certificate $UC_+$, together with a proof of the receipt at the transaction index under the receipt root in that header. The recipient checks the certificate against the authenticated history of Sec.~\ref{sec:evm-start}, recomputes the header hash and verifies the receipt proof. For a bridge deposit, the recipient also checks that execution succeeded and that the log at the specified index has the expected emitting contract, topics and data (Appendix~\ref{app:nb-primitives}). A transaction can be included in a block and still fail to make the deposit.
 
-An offline event proof includes the header authenticated by the UC's block hash, a receipt-trie proof, transaction and log indices, success status where required, and the emitting address, topics and data. A transaction inclusion proof alone does not establish successful execution. A state proof authenticates account/storage values directly against the certified state root. Appendix~\ref{app:evm-proof-export} defines retention and historical anchoring.
+To prove an account balance or a contract storage value, the sender instead supplies the appropriate trie paths under the certified state root. Where a contract retains a permanent commitment, the holder can obtain a fresh proof of that commitment without changing the identity of the claim. Appendix~\ref{app:evm-proof-export} describes how to link older evidence to a recent checkpoint.
 
-Recent trust-base retention is an execution-state policy, not a complete weak-subjectivity rule. New or long-offline nodes and recipients start from a sufficiently recent trusted checkpoint containing network identity, a committed root/configuration commitment and an authenticated EVM head. They verify subsequent transitions, not an arbitrary history signed by retired keys. Old execution evidence is linked to that trusted history, or refreshed under a recent certified state. An MMR is an optional compression of historical authentication; it is not required for the initial header-chain and state-proof paths.
+The Unicity Foundation maintains archives to help participants obtain historical evidence and snapshots. Anyone may provide the same service. For recovery, participants rely on at least one organization or independent operator to retain and supply the required data. Consensus authenticates the commitments but cannot guarantee that anyone will serve the data. If one provider lacks a record, a node can try another or reconstruct it from retained history. If neither is possible, the node cannot complete the corresponding verification.
