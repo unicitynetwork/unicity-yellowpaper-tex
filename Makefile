@@ -9,7 +9,7 @@ else
 	endif
 endif
 
-.PHONY: view clean cleanall
+.PHONY: all paper view clean cleanall
 
 
 %.pdf: FORCE
@@ -27,6 +27,6 @@ clean:
 
 cleanall:
 	latexmk -C || true
-	@for d in ./*/ ; do (cd "$$d" && latexmk -C); done || true
+	#for d in ./*/ ; do (cd "$$d" && latexmk -C); done || true
 
 FORCE:
